@@ -5,8 +5,9 @@ import { OrganizerSelect, useOwners } from '@/components/scope';
 import { useUser } from '@/components/shell';
 import { useApi } from '@/lib/api';
 import { date, EVENT_STATUS, money, percent } from '@/lib/format';
-import type { Event, Group, Report } from '@/lib/types';
+import type { Event, Group, MoneySummary, Report } from '@/lib/types';
 import { CheckCircle2, RefreshCw } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
 export default function SummaryPage() {
@@ -29,6 +30,7 @@ export default function SummaryPage() {
   }, [live, reload]);
 
   const s = report.data?.summary;
+  const cancelled = s?.reversed_sales_cents ? `Já sem ${money(s.reversed_sales_cents)} cancelados` : undefined;
   return (
     <>
       <PageHeader title="Resumo" text={live ? 'Evento a decorrer: actualiza a cada 30 segundos.' : undefined}>
@@ -46,18 +48,13 @@ export default function SummaryPage() {
       {report.loading && <p role="status" className="text-gray-600">A carregar…</p>}
       {report.data && s && (
         <div className="space-y-8">
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Stat label="Vendas" value={s.sales_cents} note={s.reversed_sales_cents ? `Já sem ${money(s.reversed_sales_cents)} cancelados` : undefined} />
-            <Stat label="Recargas" value={s.recharges_cents} note={s.reversed_recharges_cents ? `Já sem ${money(s.reversed_recharges_cents)} cancelados` : undefined} />
-            <Stat label="Devolvido a clientes" value={s.refund_paid_cents} note={`Taxas cobradas: ${money(s.refund_fees_cents)}`} />
-            <Stat label={s.expired_cents ? 'Saldo expirado' : 'Saldo por gastar'} value={s.wallets_cents}
-              note={s.refund_deadline ? `Prazo de devolução: ${date(s.refund_deadline)}` : undefined} />
-          </div>
-          {s.difference_cents === 0 && s.wallets_with_difference === 0 ? (
-            <p className="flex items-start gap-2 text-sm text-gray-700"><CheckCircle2 className="h-5 w-5 shrink-0 text-green-700" />As contas batem certo: recargas = vendas + devoluções + taxas + saldo.</p>
-          ) : (
-            <ErrorBox>As contas não batem certo: diferença de {money(s.difference_cents)}, {s.wallets_with_difference} carteiras afectadas. Investigue antes de fechar o evento.</ErrorBox>
-          )}
+          {mine ? (
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Stat label="Vendas" value={s.sales_cents} note={cancelled} />
+              <Stat label="Comissão da Etickets" value={s.commission_cents} />
+              <Stat label="A receber" value={s.organizer_cents} />
+            </div>
+          ) : <EticketsMoney s={s as Report['summary'] & MoneySummary} cancelled={cancelled} />}
           <section className="rounded-xl border border-gray-200 bg-white p-5">
             <h2 className="mb-3 text-lg font-semibold">Acerto com {mine ? 'a Etickets' : 'o organizador'}</h2>
             <dl className="max-w-md space-y-2 text-sm">
@@ -65,7 +62,9 @@ export default function SummaryPage() {
               <Line label={`Comissão da Etickets (${percent(report.data.event.commission_bp)})`} value={`− ${money(s.commission_cents)}`} />
               <div className="border-t border-gray-200 pt-2 text-base font-bold"><Line label={mine ? 'A receber' : 'A pagar ao organizador'} value={money(s.organizer_cents)} /></div>
             </dl>
-            {report.data.event.status !== 'closed' && <p className="mt-3 text-xs text-gray-600">Valor provisório: só é definitivo depois do fecho do evento.</p>}
+            {report.data.event.status === 'closed'
+              ? <Link href={`/dashboard/settlement/${report.data.event.id}`} className="mt-3 inline-block text-sm font-medium text-blue-700 hover:underline">Abrir acerto final para assinar</Link>
+              : <p className="mt-3 text-xs text-gray-600">Valor provisório: só é definitivo depois do fecho do evento.</p>}
           </section>
           <div className="grid gap-8 xl:grid-cols-2">
             <Ranking title="Vendas por bar" unit={['venda', 'vendas']} rows={report.data.by_bar} />
@@ -73,7 +72,7 @@ export default function SummaryPage() {
             <Ranking title="Vendas por vendedor" unit={['venda', 'vendas']} rows={report.data.by_seller} />
             <Ranking title="Vendas por terminal" unit={['venda', 'vendas']} rows={report.data.by_terminal} />
           </div>
-          <section>
+          {report.data.by_payment_method && <section>
             <h2 className="mb-3 text-lg font-semibold">Dinheiro por método de pagamento</h2>
             <Table rows={report.data.by_payment_method} id={(m) => m.id} empty="Sem recargas neste evento." cols={[
               { head: 'Método', cell: (m) => m.name },
@@ -81,9 +80,38 @@ export default function SummaryPage() {
               { head: 'Devolvido', right: true, cell: (m) => money(m.paid_out_cents) },
               { head: 'Deve existir', right: true, cell: (m) => <strong>{money(m.net_cents)}</strong> },
             ]} />
-          </section>
+          </section>}
         </div>
       )}
+    </>
+  );
+}
+
+function EticketsMoney({ s, cancelled }: { s: Report['summary'] & MoneySummary; cancelled?: string }) {
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="Vendas" value={s.sales_cents} note={cancelled} />
+        <Stat label="Recargas" value={s.recharges_cents} note={s.reversed_recharges_cents ? `Já sem ${money(s.reversed_recharges_cents)} cancelados` : undefined} />
+        <Stat label="Devolvido a clientes" value={s.refund_paid_cents} note={`Taxas cobradas: ${money(s.refund_fees_cents)}`} />
+        <Stat label={s.expired_cents ? 'Saldo expirado' : 'Saldo por gastar'} value={s.wallets_cents}
+          note={s.refund_deadline ? `Prazo de devolução: ${date(s.refund_deadline)}` : undefined} />
+      </div>
+      {s.difference_cents === 0 && s.wallets_with_difference === 0 ? (
+        <p className="flex items-start gap-2 text-sm text-gray-700"><CheckCircle2 className="h-5 w-5 shrink-0 text-green-700" />As contas batem certo: recargas = vendas + devoluções + taxas + saldo.</p>
+      ) : (
+        <ErrorBox>As contas não batem certo: diferença de {money(s.difference_cents)}, {s.wallets_with_difference} carteiras afectadas. Investigue antes de fechar o evento.</ErrorBox>
+      )}
+      <section className="rounded-xl border border-gray-200 bg-white p-5">
+        <h2 className="mb-3 text-lg font-semibold">Fica para a Etickets</h2>
+        <dl className="max-w-md space-y-2 text-sm">
+          <Line label="Comissão" value={money(s.commission_cents)} />
+          <Line label="Taxas de devolução" value={money(s.refund_fees_cents)} />
+          <Line label="Saldo não levantado" value={money(s.expired_cents)} />
+          <div className="border-t border-gray-200 pt-2 text-base font-bold"><Line label="Total" value={money(s.etickets_cents)} /></div>
+        </dl>
+        {!s.expired_cents && s.wallets_cents > 0 && <p className="mt-3 text-xs text-gray-600">O saldo ainda nos cartões só entra aqui depois do prazo de devolução.</p>}
+      </section>
     </>
   );
 }

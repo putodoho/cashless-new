@@ -73,6 +73,7 @@ func New(db *gorm.DB, cfg *config.Config) (*gin.Engine, error) {
 	view := auth.Group("", middleware.Roles(models.RoleAdmin, models.RoleSuper, models.RoleOrganizer, models.RoleViewer))
 	view.GET("/events", h.ListEvents)
 	view.GET("/events/:id/report", h.EventReport)
+	view.GET("/events/:id/sales", h.SalesReport)
 	view.GET("/products", h.ListProducts)
 	view.GET("/bars", h.ListBars)
 	view.GET("/bars/:id/products", h.ListBarProducts)

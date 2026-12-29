@@ -43,13 +43,23 @@ export interface CashSession {
 export interface CashOperator { id: string; name: string; sessions: number; open: number; missing_cents: number; extra_cents: number }
 export interface CashList { cash_sessions: CashSession[]; total: number; operators: CashOperator[] }
 export interface Group { id: string; name: string; count: number; amount_cents: number }
+/** Recargas, carteiras e dinheiro só chegam à Etickets; um organizador recebe só as vendas. */
+export interface MoneySummary {
+  recharges_cents: number; refund_paid_cents: number; refund_fees_cents: number; reversed_recharges_cents: number;
+  wallets_cents: number; expired_cents: number; difference_cents: number; wallets_with_difference: number;
+  etickets_cents: number; refund_deadline: string | null;
+}
 export interface Report {
   event: Event;
-  summary: {
-    recharges_cents: number; sales_cents: number; refund_paid_cents: number; refund_fees_cents: number;
-    reversed_sales_cents: number; reversed_recharges_cents: number; wallets_cents: number; expired_cents: number;
-    difference_cents: number; wallets_with_difference: number; commission_cents: number; organizer_cents: number; refund_deadline: string | null;
-  };
+  organizer_name: string;
+  summary: { sales_cents: number; reversed_sales_cents: number; commission_cents: number; organizer_cents: number } & Partial<MoneySummary>;
   by_bar: Group[]; by_seller: Group[]; by_terminal: Group[]; by_product: Group[];
-  by_payment_method: { id: string; name: string; recharged_cents: number; paid_out_cents: number; net_cents: number }[];
+  by_payment_method?: { id: string; name: string; recharged_cents: number; paid_out_cents: number; net_cents: number }[];
+}
+export interface SalesReport {
+  totals: { count: number; items: number; amount_cents: number };
+  by_hour: { hour: string; count: number; amount_cents: number }[];
+  by_bar_product: { bar_id: string; bar_name: string; product_id: string; product_name: string; unit_price_cents: number; quantity: number; total_cents: number }[];
+  by_bar: Group[]; by_seller: Group[];
+  bars: { id: string; name: string }[]; sellers: { id: string; name: string }[];
 }

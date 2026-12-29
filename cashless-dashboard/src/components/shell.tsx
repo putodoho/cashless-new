@@ -4,7 +4,7 @@ import { useApi, session } from '@/lib/api';
 import { ROLES } from '@/lib/format';
 import type { Role, User } from '@/lib/types';
 import {
-  ArrowLeftRight, Banknote, Building2, Calendar, CreditCard, KeyRound, LayoutDashboard,
+  ArrowLeftRight, Banknote, BarChart3, Building2, Calendar, CreditCard, KeyRound, LayoutDashboard,
   LogOut, Menu, Package, ScrollText, Smartphone, Store, Users, Wallet, X,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -29,6 +29,7 @@ const admin: Role[] = ['admin'];
 const menu = [
   { href: '/dashboard', title: 'Resumo', icon: LayoutDashboard, roles: viewers },
   { href: '/dashboard/events', title: 'Eventos', icon: Calendar, roles: viewers },
+  { href: '/dashboard/reports', title: 'Relatórios', icon: BarChart3, roles: viewers },
   { href: '/dashboard/transactions', title: 'Transacções', icon: ArrowLeftRight, roles: viewers },
   { href: '/dashboard/cash', title: 'Caixas', icon: Wallet, roles: etickets },
   { href: '/dashboard/bars', title: 'Bares', icon: Store, roles: viewers },
@@ -69,13 +70,13 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <UserContext.Provider value={user}>
-      <div className="min-h-screen bg-gray-50 text-gray-900">
-        <header className="flex h-14 items-center gap-3 border-b border-gray-200 bg-white px-4 lg:hidden">
+      <div className="min-h-screen bg-gray-50 text-gray-900 print:bg-white">
+        <header className="flex h-14 items-center gap-3 border-b border-gray-200 bg-white px-4 lg:hidden print:hidden">
           <button onClick={() => setOpen(true)} aria-label="Abrir menu" className="p-2"><Menu className="h-6 w-6" /></button>
           <span className="font-bold">Cashless</span>
         </header>
         {open && <div className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={() => setOpen(false)} />}
-        <aside className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-gray-200 bg-white lg:visible lg:translate-x-0 ${open ? '' : 'invisible -translate-x-full'}`}>
+        <aside className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-gray-200 bg-white print:hidden lg:visible lg:translate-x-0 ${open ? '' : 'invisible -translate-x-full'}`}>
           <div className="flex h-16 shrink-0 items-center justify-between border-b border-gray-200 px-6">
             <span className="flex items-center gap-2 text-lg font-bold">
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500 to-purple-600"><CreditCard className="h-5 w-5 text-white" /></span>
@@ -99,7 +100,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <button onClick={session.end} aria-label="Sair" title="Sair" className="p-2 text-gray-500 hover:text-red-600"><LogOut className="h-5 w-5" /></button>
           </div>
         </aside>
-        <main className="p-4 lg:ml-64 lg:p-8">
+        <main className="p-4 lg:ml-64 lg:p-8 print:m-0 print:p-0">
           {current && !current.roles.includes(user.role) ? <ErrorBox>Não tem acesso a esta página.</ErrorBox> : children}
         </main>
       </div>

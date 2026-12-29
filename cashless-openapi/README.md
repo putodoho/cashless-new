@@ -33,6 +33,12 @@ A base de dados tem de ser nova. O servidor recusa arrancar sobre a estrutura an
 Um utilizador com `organizer_id` nunca vê nem altera dados de outro organizador. Taxas, limites,
 comissão, métodos de pagamento, terminais e cartões são só da Etickets.
 
+## O que o organizador vê
+
+Só vendas. Recargas, devoluções, carteiras e dinheiro por método são da Etickets e nunca saem da API para um
+organizador (`seesMoney`). As taxas de devolução e o saldo que ninguém levanta no prazo também ficam para a Etickets.
+`GET /events/:id/sales` detalha as vendas por hora, bar, produto e vendedor (filtros `bar_id`, `seller_id`, `from`, `to`).
+
 ## Livre passe
 
 A Etickets pode dar livre passe a um organizador (`PUT /organizers/:id/free-pass`), com a comissão, as taxas, o prazo

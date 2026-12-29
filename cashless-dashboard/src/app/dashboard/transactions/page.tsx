@@ -2,6 +2,7 @@
 
 import { EventSelect, OrganizerSelect, useOwners } from '@/components/scope';
 import { Badge, Field, LinkButton, Modal, PageHeader, Pager, Select, Table } from '@/components/ui';
+import { useUser } from '@/components/shell';
 import { useApi } from '@/lib/api';
 import { date, money, TX_TYPES } from '@/lib/format';
 import type { Bar, Transaction } from '@/lib/types';
@@ -17,6 +18,8 @@ export default function TransactionsPage() {
 }
 
 function Transactions() {
+  // Um organizador só recebe compras e os seus cancelamentos.
+  const mine = !!useUser().organizer_id;
   // Chega aqui a partir de uma caixa: mostra só os movimentos dela.
   const cash = useSearchParams().get('cash');
   const owners = useOwners();
@@ -42,7 +45,7 @@ function Transactions() {
 
   return (
     <>
-      <PageHeader title="Transacções" text="Só consulta. Os cancelamentos são feitos na aplicação de recargas." />
+      <PageHeader title="Transacções" text={mine ? 'As compras e os cancelamentos dos seus eventos.' : 'Só consulta. Os cancelamentos são feitos na aplicação de recargas.'} />
       {cash && <p className="mb-4 text-sm">Só os movimentos de uma caixa. <Link href="/dashboard/transactions" className="font-medium text-blue-700 hover:underline">Ver todas as transacções</Link></p>}
       <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <OrganizerSelect owners={owners} value={f.organizer_id} onChange={(v) => change('organizer_id', v)} />
@@ -53,7 +56,7 @@ function Transactions() {
         </Select>
         <Select label="Tipo" value={f.type} onChange={(e) => change('type', e.target.value)}>
           <option value="">Todos</option>
-          {Object.entries(TX_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          {Object.entries(TX_TYPES).filter(([k]) => !mine || k === 'purchase' || k === 'reversal').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </Select>
         <Field label="Desde" type="datetime-local" value={f.from} onChange={(e) => change('from', e.target.value)} />
         <Field label="Até" type="datetime-local" value={f.to} onChange={(e) => change('to', e.target.value)} />

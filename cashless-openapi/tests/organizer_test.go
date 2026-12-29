@@ -166,7 +166,7 @@ func TestRoutesClosedByDefault(t *testing.T) {
 		"GET /users,GET /terminals,GET /payment-methods,GET /events/:id/payment-methods,GET /bars/:id/users", ",") {
 		organizerMay[r] = true
 	}
-	viewerMay := map[string]bool{"GET /auth/me": true, "GET /events": true, "GET /events/:id/report": true, "GET /products": true,
+	viewerMay := map[string]bool{"GET /auth/me": true, "GET /events": true, "GET /events/:id/report": true, "GET /events/:id/sales": true, "GET /products": true,
 		"GET /bars": true, "GET /bars/:id/products": true, "GET /transactions": true}
 	n := 0
 	for _, r := range router.(*gin.Engine).Routes() {

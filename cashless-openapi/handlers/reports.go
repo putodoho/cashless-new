@@ -26,16 +26,12 @@ func (h *Handler) ListTransactions(c *gin.Context) {
 	if t := c.Query("type"); t != "" {
 		q = q.Where("transactions.type = ?", t)
 	}
-	// Datas em RFC 3339; "to" é exclusivo.
-	for param, cond := range map[string]string{"from": ">=", "to": "<"} {
-		if s := c.Query(param); s != "" {
-			t, err := time.Parse(time.RFC3339, s)
-			if err != nil {
-				respondError(c, bad(400, "invalid_date", param+" deve estar em formato RFC 3339"))
-				return
-			}
-			q = q.Where("transactions.created_at "+cond+" ?", t)
-		}
+	if q, err = between(c, q, "transactions.created_at"); err != nil {
+		respondError(c, err)
+		return
+	}
+	if !seesMoney(c) {
+		q = q.Where(onlySales)
 	}
 	q = q.Session(&gorm.Session{})
 	limit, offset := page(c)
@@ -77,6 +73,7 @@ type summary struct {
 	WalletsWithDiffCount int64      `json:"wallets_with_difference"`
 	CommissionCents      int64      `json:"commission_cents"`
 	OrganizerCents       int64      `json:"organizer_cents"`
+	EticketsCents        int64      `json:"etickets_cents"`
 	RefundDeadline       *time.Time `json:"refund_deadline"`
 }
 
@@ -170,6 +167,19 @@ func (h *Handler) EventReport(c *gin.Context) {
 	if s.RefundDeadline != nil && time.Now().After(*s.RefundDeadline) {
 		s.ExpiredCents = s.WalletsCents
 	}
-	c.JSON(200, gin.H{"event": e, "summary": s, "by_bar": bars, "by_seller": sellers,
+	// Comissão, taxas de devolução e, passado o prazo, o saldo que ninguém levantou.
+	s.EticketsCents = s.CommissionCents + s.RefundFeesCents + s.ExpiredCents
+	var org models.Organizer
+	if err := h.DB.First(&org, "id = ?", e.OrganizerID).Error; err != nil {
+		respondError(c, err)
+		return
+	}
+	if !seesMoney(c) {
+		c.JSON(200, gin.H{"event": e, "organizer_name": org.Name, "summary": gin.H{"sales_cents": s.SalesCents, "reversed_sales_cents": s.ReversedSales,
+			"commission_cents": s.CommissionCents, "organizer_cents": s.OrganizerCents},
+			"by_bar": bars, "by_seller": sellers, "by_terminal": terminals, "by_product": products})
+		return
+	}
+	c.JSON(200, gin.H{"event": e, "organizer_name": org.Name, "summary": s, "by_bar": bars, "by_seller": sellers,
 		"by_terminal": terminals, "by_product": products, "by_payment_method": methods})
 }
