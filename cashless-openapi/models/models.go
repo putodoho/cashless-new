@@ -158,6 +158,8 @@ type PaymentMethod struct {
 	Name              string    `json:"name"`
 	RequiresReference bool      `json:"requires_reference"`
 	Active            bool      `json:"active"`
+	// O único método que é dinheiro vivo; definido na base de dados.
+	IsCash bool `json:"is_cash" gorm:"->"`
 }
 
 type EventPaymentMethod struct {
@@ -186,6 +188,7 @@ type Transaction struct {
 	PinVerified       bool              `json:"pin_verified"`
 	Reason            string            `json:"reason"`
 	ReversesID        *uuid.UUID        `json:"reverses_id"`
+	CashSessionID     *uuid.UUID        `json:"cash_session_id"`
 	IdempotencyKey    uuid.UUID         `json:"idempotency_key"`
 	RequestHash       string            `json:"-"`
 	CreatedAt         time.Time         `json:"created_at" gorm:"default:clock_timestamp()"`
@@ -197,6 +200,30 @@ type Transaction struct {
 	MethodName   string     `json:"method_name,omitempty" gorm:"->;-:migration"`
 	CardLast4    string     `json:"card_last4,omitempty" gorm:"->;-:migration"`
 	ReversedByID *uuid.UUID `json:"reversed_by_id" gorm:"->;-:migration"`
+}
+
+// CashSession é o turno de um operador de recargas: abre com troco e fecha com o dinheiro contado.
+type CashSession struct {
+	ID             uuid.UUID  `json:"id" gorm:"default:gen_random_uuid()"`
+	TerminalID     uuid.UUID  `json:"terminal_id"`
+	OperatorID     uuid.UUID  `json:"operator_id"`
+	EventID        uuid.UUID  `json:"event_id"`
+	OpeningCents   int64      `json:"opening_cents"`
+	IdempotencyKey uuid.UUID  `json:"-"`
+	OpenedAt       time.Time  `json:"opened_at" gorm:"default:now()"`
+	ClosedAt       *time.Time `json:"closed_at"`
+	ClosedBy       *uuid.UUID `json:"closed_by"`
+	CloseNote      string     `json:"close_note"`
+	ReviewNote     string     `json:"review_note"`
+	ReviewedBy     *uuid.UUID `json:"reviewed_by"`
+	ReviewedAt     *time.Time `json:"reviewed_at"`
+}
+
+type CashCount struct {
+	CashSessionID   uuid.UUID `json:"-"`
+	PaymentMethodID uuid.UUID `json:"payment_method_id"`
+	ExpectedCents   int64     `json:"expected_cents"`
+	CountedCents    int64     `json:"counted_cents"`
 }
 
 type TransactionItem struct {

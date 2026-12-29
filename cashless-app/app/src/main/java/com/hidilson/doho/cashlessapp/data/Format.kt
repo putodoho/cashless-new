@@ -11,6 +11,23 @@ fun money(cents: Long): String {
     return (if (cents < 0) "-" else "") + "$whole,${(abs % 100).toString().padStart(2, '0')} MZN"
 }
 
+/** "1250,5" → 125050. Devolve null se ainda não houver um valor. Trabalha sobre texto para não arredondar. */
+fun cents(text: String): Long? {
+    if (!typing(text) || text.isEmpty() || text.startsWith(",")) return null
+    val (whole, part) = (text.split(",") + "").let { it[0] to it[1] }
+    return whole.toLong() * 100 + part.padEnd(2, '0').toLong()
+}
+
+/** O que se pode ir escrevendo no teclado de dinheiro. */
+fun typing(text: String) = text.matches(Regex("""\d{0,8}|\d{1,8},\d{0,2}"""))
+
+/** "certo", "falta 5,00 MZN" ou "sobra 5,00 MZN". */
+fun differenceText(cents: Long) = when {
+    cents == 0L -> "certo"
+    cents < 0 -> "falta " + money(-cents)
+    else -> "sobra " + money(cents)
+}
+
 private val dateFormat = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
 
 fun date(iso: String, zone: ZoneId = ZoneId.systemDefault()): String =

@@ -44,6 +44,10 @@ sealed interface Screen {
     data class CancelReason(val t: Transaction) : Screen
     data class Approve(val t: Transaction, val reason: String) : Screen
     data class Done(val t: Transaction) : Screen
+    /** Contagem da caixa, um método de cada vez. */
+    data class Count(val step: Int) : Screen
+    data object CountCheck : Screen
+    data class CashClosed(val c: CashClosing) : Screen
     data object Menu : Screen
 }
 
@@ -65,6 +69,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var card by mutableStateOf<CardInfo?>(null); private set // null com ref preenchido = cartão novo
     val cart = mutableStateMapOf<String, Int>()
     var amount by mutableStateOf(0L)
+    val counts = mutableStateMapOf<String, Long>()
     private var key = newKey()
 
     // Impressão
@@ -91,7 +96,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         clearCard()
         reset(Screen.Home)
         // Actualiza preços e estado do evento sem fazer o operador esperar.
-        viewModelScope.launch { runCatching { session = api.get("/pos/session") } }
+        val before = session
+        viewModelScope.launch {
+            // Se entretanto a caixa abriu ou fechou, esta resposta já está ultrapassada.
+            runCatching { api.get<Session>("/pos/session") }.onSuccess { if (session === before) session = it }
+        }
     }
 
     // ── Execução de pedidos ──
@@ -177,6 +186,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun onNfc(uid: String, isClassic: Boolean) {
         val here = screen
+        if (session?.canServe == false) return // a caixa está fechada: o ecrã já o diz
         if (here == Screen.Home || here is Screen.Done || here == Screen.Hub || here == Screen.ScanQr || here == Screen.TypeNumber) {
             open(CardRef("nfc", uid), isClassic)
         }
@@ -251,6 +261,61 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         mapOf("idempotency_key" to key, "card" to ref, "payment_method_id" to method.id, "reference" to reference, "expected_payout_cents" to q.payout),
         "Devolução de ${money(q.payout)}",
     )
+
+    // ── Caixa ──
+
+    /** Repetir com a mesma chave nunca abre duas caixas. */
+    fun openCash(opening: Long) = work {
+        try {
+            val cash = api.post<CashOpened>("/pos/cash/open", mapOf("idempotency_key" to key, "opening_cents" to opening)).cash
+            session = session?.copy(cash = cash)
+        } catch (e: ApiException) {
+            if (e.code != "idempotency_conflict" && e.code != "cash_already_open") throw e
+            // A resposta anterior perdeu-se, mas a caixa abriu: mostra a que está aberta.
+            session = api.get("/pos/session")
+            home()
+            val c = session?.cash
+            return@work fail(if (c?.mine == true) "A caixa já estava aberta com ${money(c.opening)} de troco." else e.message ?: "Erro")
+        }
+        home()
+        tone?.startTone(ToneGenerator.TONE_PROP_ACK, 250)
+    }
+
+    fun startCount() = work {
+        session = api.get("/pos/session")
+        counts.clear()
+        if (session?.cash?.mine != true) { home(); return@work fail("A caixa já está fechada.") }
+        go(if (session?.cash?.methods.isNullOrEmpty()) Screen.CountCheck else Screen.Count(0))
+    }
+
+    fun count(step: Int, value: Long) {
+        val methods = session?.cash?.methods ?: return
+        counts[methods[step].id] = value
+        go(if (step < methods.lastIndex) Screen.Count(step + 1) else Screen.CountCheck)
+    }
+
+    /** Sem resposta, basta tocar de novo: o servidor devolve o mesmo fecho. */
+    fun closeCash() = work {
+        val c = session?.cash ?: return@work
+        val body = mapOf("counts" to c.methods.map { mapOf("payment_method_id" to it.id, "counted_cents" to counts[it.id]) })
+        val done = try {
+            api.post<CashClosing>("/pos/cash/${c.id}/close", body)
+        } catch (e: ApiException) {
+            if (e.code != "cash_already_closed") throw e
+            session = session?.copy(cash = null)
+            home()
+            return@work fail("Esta caixa já tinha sido fechada. Toque em Último fecho para ver.")
+        }
+        session = session?.copy(cash = null)
+        counts.clear()
+        showClosing(done)
+        tone?.startTone(ToneGenerator.TONE_PROP_ACK, 250)
+        print(closingSlip(done), null)
+    }
+
+    fun lastClosing() = work { showClosing(api.get("/pos/cash/last")) }
+    private fun showClosing(c: CashClosing) { reset(Screen.Home); go(Screen.CashClosed(c)) }
+    fun reprint(c: CashClosing) = print(closingSlip(c, "2ª VIA"), null)
 
     // ── Cancelamento ──
 
@@ -340,6 +405,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     private fun printReceipts(t: Transaction, internal: Boolean, label: String = CLIENT) {
         val s = session ?: return
+        print(receipt(t, s, label), if (internal) receipt(t, s, INTERNAL) else null)
+    }
+
+    private fun print(first: List<Line>, internal: List<Line>?) {
         val previous = printJob
         printJob = viewModelScope.launch {
             printNow.complete(Unit) // uma cópia ainda à espera imprime já
@@ -347,8 +416,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             printNow = CompletableDeferred()
             printFailed = false
             printing = "A imprimir…"
-            var ok = printer.print(receipt(t, s, label))
-            if (ok && internal) {
+            var ok = printer.print(first)
+            if (ok && internal != null) {
                 printing = null
                 // Tempo para rasgar o recibo do cliente.
                 for (n in 5 downTo 1) {
@@ -357,7 +426,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 }
                 internalIn = 0
                 printing = "A imprimir cópia interna…"
-                ok = printer.print(receipt(t, s, INTERNAL))
+                ok = printer.print(internal)
             }
             printing = null
             printFailed = !ok

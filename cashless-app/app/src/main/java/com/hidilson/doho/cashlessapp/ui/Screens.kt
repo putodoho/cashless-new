@@ -68,6 +68,9 @@ fun App(m: AppModel, nfcProblem: String?) = when (val s = m.screen) {
     is Screen.CancelReason -> CancelReason(m, s.t)
     is Screen.Approve -> Approve(m, s)
     is Screen.Done -> Done(m, s.t)
+    is Screen.Count -> Count(m, s.step)
+    Screen.CountCheck -> CountCheck(m)
+    is Screen.CashClosed -> CashClosed(m, s.c)
     Screen.Menu -> MenuScreen(m)
 }
 
@@ -113,6 +116,7 @@ private fun Unconfirmed(m: AppModel, label: String) = Page("Aguarde", Red, null,
 @Composable
 private fun Home(m: AppModel, nfcProblem: String?) {
     val s = m.session ?: return
+    if (!s.canServe) return if (s.cash == null) OpenCash(m, s) else OtherCash(m, s, s.cash)
     Page(s.bar?.name ?: "Recargas", m.color, null, "${s.event.name} · ${s.terminal.code}", scroll = false,
         action = { IconButton({ m.go(Screen.Menu) }, Modifier.size(52.dp)) { Icon(Icons.Default.Menu, "Menu", tint = Color.White) } },
         bottom = {
@@ -351,6 +355,94 @@ private fun SetPin(m: AppModel) {
     }
 }
 
+// ── Caixa ──
+
+@Composable
+private fun MenuButton(m: AppModel) = IconButton({ m.go(Screen.Menu) }, Modifier.size(52.dp)) { Icon(Icons.Default.Menu, "Menu", tint = Color.White) }
+
+/** Valor em grande, tal como está a ser escrito. */
+@Composable
+private fun Typed(text: String, minus: Boolean = false) = Panel {
+    T(if (text.isEmpty()) "0,00 MZN" else (if (minus) "− " else "") + (cents(text)?.let(::money) ?: text), 34.sp, bold = true,
+        color = if (text.isEmpty()) Color(0xFF9CA3AF) else Ink, center = true, modifier = Modifier.fillMaxWidth())
+}
+
+@Composable
+private fun OpenCash(m: AppModel, s: Session) {
+    var text by remember { mutableStateOf("") }
+    val value = cents(text)
+    Page("Abrir caixa", m.color, null, "${s.event.name} · ${s.terminal.code}", m.error, action = { MenuButton(m) }, bottom = {
+        Big(if (value == null) "Escreva o troco" else "Abrir com ${money(value)}", { value?.let(m::openCash) }, color = m.color, enabled = value != null, busy = m.busy)
+    }) {
+        T("Quanto dinheiro tem para trocos? Se não tiver nenhum, escreva 0.", 20.sp)
+        Typed(text)
+        Keypad(text, 11, { if (typing(it)) text = it }, !m.busy, comma = true)
+    }
+}
+
+@Composable
+private fun OtherCash(m: AppModel, s: Session, c: Cash) = Page("Caixa ocupada", m.color, null, "${s.event.name} · ${s.terminal.code}", m.error, action = { MenuButton(m) }, bottom = {
+    Big("Verificar de novo", m::start, color = m.color, busy = m.busy)
+    Big("Sair", m::logout, color = Red, filled = false, enabled = !m.busy)
+}) {
+    T("A caixa deste terminal foi aberta por ${c.operator}.", 24.sp, bold = true)
+    T("${c.operator} tem de entrar e fechar a caixa antes de outro operador começar. Se já não estiver no evento, fale com o supervisor.", 20.sp)
+}
+
+@Composable
+private fun Count(m: AppModel, step: Int) {
+    val methods = m.session?.cash?.methods ?: return
+    val x = methods.getOrNull(step) ?: return
+    // key: cada método começa com o campo limpo.
+    key(step) {
+        var text by remember { mutableStateOf("") }
+        var minus by remember { mutableStateOf(false) }
+        val value = cents(text)
+        Page("Contar ${x.name}", m.color, m::back, if (methods.size > 1) "${step + 1} de ${methods.size}" else null, m.error, bottom = {
+            Big(if (value == null) "Escreva o valor" else "Continuar", { value?.let { m.count(step, if (minus) -it else it) } }, color = m.color, enabled = value != null)
+        }) {
+            T(if (x.isCash) "Conte todo o dinheiro da gaveta, incluindo o troco inicial." else "Veja no ${x.name} quanto entrou, menos o que saiu, desde que abriu a caixa.", 19.sp)
+            Typed(text, minus)
+            Keypad(text, 11, { if (typing(it)) text = it }, comma = true)
+            if (!x.isCash) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White).clickable { minus = !minus }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                T("Saiu mais do que entrou", modifier = Modifier.weight(1f))
+                Switch(minus, { minus = it })
+            }
+        }
+    }
+}
+
+@Composable
+private fun CountCheck(m: AppModel) {
+    val c = m.session?.cash ?: return
+    Page("Confirme a contagem", m.color, m::back, error = m.error, bottom = { Big("Fechar caixa", m::closeCash, color = Red, busy = m.busy) }) {
+        Panel { for (x in c.methods) Pair(x.name, money(m.counts[x.id] ?: 0), bold = true, size = 21.sp) }
+        T("Depois de fechar já não pode corrigir. Se tiver dúvidas, volte atrás e conte de novo.", 20.sp)
+    }
+}
+
+@Composable
+private fun CashClosed(m: AppModel, c: CashClosing) {
+    val color = if (c.missing > 0) Red else if (c.extra > 0) Amber else Green
+    Page("Caixa fechada", color, null, "${c.operator} · ${date(c.closedAt)}", m.error, bottom = {
+        Big(m.printing ?: "Imprimir de novo", { m.reprint(c) }, color = m.color, filled = false, enabled = m.printing == null)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Big("Nova caixa", m::home, Modifier.weight(1f), m.color, filled = false)
+            Big("Sair", m::logout, Modifier.weight(1f), m.color)
+        }
+    }) {
+        if (m.printFailed) ErrorNote("O talão não foi impresso. A caixa está fechada.")
+        T(listOfNotNull(if (c.missing > 0) "Falta ${money(c.missing)}" else null, if (c.extra > 0) "Sobra ${money(c.extra)}" else null)
+            .joinToString("\n").ifEmpty { "Tudo certo" }, 32.sp, bold = true, color = color, center = true, modifier = Modifier.fillMaxWidth())
+        for (l in c.lines) Panel {
+            T(l.name, 20.sp, bold = true)
+            Pair("Devia ter", money(l.expected))
+            Pair("Contou", money(l.counted), bold = true)
+            if (l.difference != 0L) T(differenceText(l.difference).replaceFirstChar(Char::uppercase), bold = true, color = if (l.difference < 0) Red else Amber)
+        }
+    }
+}
+
 // ── Movimentos e cancelamento ──
 
 @Composable
@@ -457,11 +549,16 @@ private fun MenuScreen(m: AppModel) {
             Pair("Evento", s.event.name)
             Pair("Versão", BuildConfig.VERSION_NAME)
         }
-        Big("O que fiz neste terminal", m::mine, color = m.color, filled = false, busy = m.busy)
+        if (s.cash?.mine == true) {
+            Panel { Pair("Caixa aberta", date(s.cash.openedAt)); Pair("Troco inicial", money(s.cash.opening)) }
+            Big("Fechar caixa", m::startCount, color = m.color, busy = m.busy)
+        }
+        if (!s.isSales) Big("Último fecho", m::lastClosing, color = m.color, filled = false, enabled = !m.busy)
+        Big("O que fiz neste terminal", m::mine, color = m.color, filled = false, enabled = !m.busy)
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White).clickable(onClick = m::toggleInternalCopy).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             T("Imprimir cópia interna de vendas e devoluções", modifier = Modifier.weight(1f))
             Switch(m.internalCopy, { m.toggleInternalCopy() })
         }
-        if (leaving) { T("Quer mesmo sair?", bold = true); Big("Sim, sair", m::logout, color = Red) } else Big("Sair", { leaving = true }, color = Red, filled = false)
+        if (leaving) { T(if (s.cash?.mine == true) "A sua caixa continua aberta e ninguém mais pode usar este terminal. Quer mesmo sair sem a fechar?" else "Quer mesmo sair?", bold = true); Big("Sim, sair", m::logout, color = Red) } else Big("Sair", { leaving = true }, color = Red, filled = false)
     }
 }

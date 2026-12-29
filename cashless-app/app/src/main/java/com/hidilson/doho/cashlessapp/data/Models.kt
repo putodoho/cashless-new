@@ -35,10 +35,47 @@ import com.google.gson.annotations.SerializedName
     val user: User = User(), val terminal: Terminal = Terminal(), val event: Event = Event(), val bar: Bar? = null,
     val products: List<Product>? = null,
     @SerializedName("payment_methods") val methods: List<Method>? = null,
+    val cash: Cash? = null,
 ) {
     val isSales get() = terminal.type == "sales"
     val isActive get() = event.status == "active"
+    /** Nas recargas, só o operador que abriu a caixa mexe em dinheiro. */
+    val canServe get() = isSales || cash?.mine == true
 }
+
+/** Caixa aberta neste terminal. O servidor não diz quanto devia ter: isso só se sabe depois de contar. */
+@Keep data class Cash(
+    val id: String = "", val mine: Boolean = false,
+    @SerializedName("operator_name") val operator: String = "",
+    @SerializedName("opening_cents") val opening: Long = 0,
+    @SerializedName("opened_at") val openedAt: String = "",
+    val methods: List<CashMethod> = emptyList(),
+)
+@Keep data class CashMethod(val id: String = "", val name: String = "", @SerializedName("is_cash") val isCash: Boolean = false)
+@Keep data class CashOpened(val cash: Cash? = null)
+
+@Keep data class CashLine(
+    val name: String = "",
+    @SerializedName("is_cash") val isCash: Boolean = false,
+    @SerializedName("opening_cents") val opening: Long = 0,
+    @SerializedName("recharged_cents") val recharged: Long = 0,
+    @SerializedName("refunded_cents") val refunded: Long = 0,
+    @SerializedName("reversed_cents") val reversed: Long = 0,
+    @SerializedName("expected_cents") val expected: Long = 0,
+    @SerializedName("counted_cents") val counted: Long = 0,
+) { val difference get() = counted - expected }
+
+@Keep data class CashClosing(
+    val id: String = "",
+    @SerializedName("operator_name") val operator: String = "",
+    @SerializedName("terminal_code") val terminal: String = "",
+    @SerializedName("event_name") val event: String = "",
+    @SerializedName("opened_at") val openedAt: String = "",
+    @SerializedName("closed_at") val closedAt: String = "",
+    @SerializedName("missing_cents") val missing: Long = 0,
+    @SerializedName("extra_cents") val extra: Long = 0,
+    val lines: List<CashLine> = emptyList(),
+)
 
 @Keep data class CardRef(val by: String, val value: String)
 @Keep data class Card(val id: String = "", @SerializedName("card_number") val number: String = "", val status: String = "")

@@ -5,7 +5,7 @@ import { ROLES } from '@/lib/format';
 import type { Role, User } from '@/lib/types';
 import {
   ArrowLeftRight, Banknote, Building2, Calendar, CreditCard, KeyRound, LayoutDashboard,
-  LogOut, Menu, Package, ScrollText, Smartphone, Store, Users, X,
+  LogOut, Menu, Package, ScrollText, Smartphone, Store, Users, Wallet, X,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -24,11 +24,13 @@ export const canManage = (u: User) => u.role === 'admin' || u.role === 'organize
 
 const viewers: Role[] = ['admin', 'supervisor', 'organizer', 'organizer_viewer'];
 const managers: Role[] = ['admin', 'organizer'];
+const etickets: Role[] = ['admin', 'supervisor'];
 const admin: Role[] = ['admin'];
 const menu = [
   { href: '/dashboard', title: 'Resumo', icon: LayoutDashboard, roles: viewers },
   { href: '/dashboard/events', title: 'Eventos', icon: Calendar, roles: viewers },
   { href: '/dashboard/transactions', title: 'Transacções', icon: ArrowLeftRight, roles: viewers },
+  { href: '/dashboard/cash', title: 'Caixas', icon: Wallet, roles: etickets },
   { href: '/dashboard/bars', title: 'Bares', icon: Store, roles: viewers },
   { href: '/dashboard/products', title: 'Produtos', icon: Package, roles: viewers },
   { href: '/dashboard/cards', title: 'Cartões', icon: CreditCard, roles: admin },

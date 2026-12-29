@@ -65,6 +65,9 @@ func New(db *gorm.DB, cfg *config.Config) (*gin.Engine, error) {
 	pos.POST("/refunds/quote", h.QuoteRefund)
 	pos.POST("/refunds", h.Refund)
 	pos.POST("/transactions/:id/reverse", h.Reverse)
+	pos.POST("/cash/open", h.OpenCash)
+	pos.POST("/cash/:id/close", h.CloseMyCash)
+	pos.GET("/cash/last", h.LastCash)
 
 	// Consulta: Etickets vê tudo; o organizador só vê os seus dados.
 	view := auth.Group("", middleware.Roles(models.RoleAdmin, models.RoleSuper, models.RoleOrganizer, models.RoleViewer))
@@ -95,6 +98,13 @@ func New(db *gorm.DB, cfg *config.Config) (*gin.Engine, error) {
 	manage.GET("/terminals", h.ListTerminals)
 	manage.GET("/payment-methods", h.ListPaymentMethods)
 	manage.POST("/events/:id/submit", h.SubmitEvent)
+
+	// Caixas dos operadores de recarga: administrador e supervisor da Etickets.
+	cash := auth.Group("/cash-sessions", middleware.Roles(models.RoleAdmin, models.RoleSuper))
+	cash.GET("", h.ListCash)
+	cash.GET("/:id", h.GetCash)
+	cash.POST("/:id/close", h.CloseCash)
+	cash.POST("/:id/review", h.ReviewCash)
 
 	// Administração: só Etickets.
 	admin := auth.Group("", middleware.Roles(models.RoleAdmin))

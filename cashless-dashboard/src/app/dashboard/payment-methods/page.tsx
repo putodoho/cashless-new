@@ -1,6 +1,6 @@
 'use client';
 
-import { ActiveBadge, Button, Check, Field, FormModal, LinkButton, PageHeader, Table } from '@/components/ui';
+import { ActiveBadge, Badge, Button, Check, Field, FormModal, LinkButton, PageHeader, Table } from '@/components/ui';
 import { api, useApi } from '@/lib/api';
 import type { PaymentMethod } from '@/lib/types';
 import { Plus } from 'lucide-react';
@@ -14,7 +14,7 @@ export default function PaymentMethodsPage() {
     <>
       <PageHeader title="Métodos de pagamento" text="Depois de criados, active-os em cada evento."><Button onClick={() => setForm('new')}><Plus className="h-4 w-4" />Novo método</Button></PageHeader>
       <Table rows={load.data?.payment_methods} load={load} id={(r) => r.id} empty="Ainda não há métodos. Crie, por exemplo, Dinheiro e M-Pesa." cols={[
-        { head: 'Método', cell: (r) => <span className="font-medium">{r.name}</span> },
+        { head: 'Método', cell: (r) => <span className="flex flex-wrap items-center gap-2"><span className="font-medium">{r.name}</span>{r.is_cash && <Badge tone="blue">Dinheiro vivo</Badge>}</span> },
         { head: 'Referência', cell: (r) => (r.requires_reference ? 'Obrigatória' : 'Opcional') },
         { head: 'Estado', cell: (r) => <ActiveBadge active={r.active} /> },
         { head: '', cell: (r) => <LinkButton onClick={() => setForm(r)}>Editar</LinkButton> },

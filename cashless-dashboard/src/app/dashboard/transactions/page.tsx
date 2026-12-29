@@ -5,12 +5,20 @@ import { Badge, Field, LinkButton, Modal, PageHeader, Pager, Select, Table } fro
 import { useApi } from '@/lib/api';
 import { date, money, TX_TYPES } from '@/lib/format';
 import type { Bar, Transaction } from '@/lib/types';
-import { useState } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useState } from 'react';
 
 const SIZE = 50;
 const BY: Record<string, string> = { nfc: 'NFC', qr: 'QR', number: 'Número', transaction: 'Transacção' };
 
 export default function TransactionsPage() {
+  return <Suspense><Transactions /></Suspense>;
+}
+
+function Transactions() {
+  // Chega aqui a partir de uma caixa: mostra só os movimentos dela.
+  const cash = useSearchParams().get('cash');
   const owners = useOwners();
   const bars = useApi<{ bars: Bar[] }>('/bars');
   const [f, setF] = useState({ organizer_id: '', event_id: '', bar_id: '', type: '', from: '', to: '' });
@@ -29,11 +37,13 @@ export default function TransactionsPage() {
 
   const query = new URLSearchParams({ page: String(page), limit: String(SIZE) });
   for (const [k, v] of Object.entries(f)) if (v) query.set(k, k === 'from' || k === 'to' ? new Date(v).toISOString() : v);
+  if (cash) query.set('cash_session_id', cash);
   const load = useApi<{ transactions: Transaction[]; total: number }>(`/transactions?${query}`);
 
   return (
     <>
       <PageHeader title="Transacções" text="Só consulta. Os cancelamentos são feitos na aplicação de recargas." />
+      {cash && <p className="mb-4 text-sm">Só os movimentos de uma caixa. <Link href="/dashboard/transactions" className="font-medium text-blue-700 hover:underline">Ver todas as transacções</Link></p>}
       <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <OrganizerSelect owners={owners} value={f.organizer_id} onChange={(v) => change('organizer_id', v)} />
         <EventSelect owners={owners} org={f.organizer_id} value={f.event_id} onChange={(v) => change('event_id', v)} />

@@ -52,11 +52,14 @@ class FlowTest {
         see("Password")
         rule.onAllNodes(hasSetTextAction())[0].performTextInput(arg("user"))
         rule.onAllNodes(hasSetTextAction())[1].performTextInput("password-1")
-        tap("Entrar"); see("Encoste o cartão")
+        tap("Entrar")
     }
 
     @Test fun recharge() = kept {
-        enter(); shot("r1-inicio")
+        enter(); see("Quanto dinheiro tem"); nfc(arg("uid")); see("Quanto dinheiro tem"); shot("c1-abrir")
+        // A resposta da abertura perde-se: repetir não abre outra caixa.
+        keys("2000"); fault(99); tap("Abrir com 2 000,00"); see("Sem ligação", 60000); fault(0); tap("Abrir com 2 000,00")
+        see("Encoste o cartão"); shot("r1-inicio")
         nfc("11223344", classic = false); see("não é da Etickets")
         nfc(arg("uid")); see("Cartão novo"); tap("500"); shot("r2-valor"); tap("Continuar")
         see("Como paga"); tap("Dinheiro"); shot("r3-metodo")
@@ -91,10 +94,21 @@ class FlowTest {
         tap("Devolver 540,00"); see("Entregue ao cliente"); see("Saldo do cartão: 0,00")
         // Deixa saldo para o teste de vendas.
         tap("Próximo cliente"); nfc(arg("uid")); tap("Recarregar"); tap("1000"); tap("Continuar"); tap("Dinheiro"); tap("Já recebi"); see("1 000,00 MZN")
+
+        // Fecho. Dinheiro: 2000 + 500 + 50 − 50 − 540 + 1000 = 2960. M-Pesa: 100.
+        tap("Próximo cliente"); see("Encoste o cartão"); rule.onNodeWithContentDescription("Menu").press(); shot("c2-menu")
+        tap("Fechar caixa"); see("Contar Dinheiro"); keys("2950"); rule.onNodeWithContentDescription("Vírgula").press(); keys("50"); see("2 950,50 MZN"); shot("c3-contar"); tap("Continuar")
+        see("Contar M-Pesa"); keys("100"); tap("Saiu mais"); see("− 100,00"); tap("Saiu mais"); shot("c4-mpesa"); tap("Continuar")
+        see("Confirme a contagem"); rule.onAllNodesWithText("2 960", substring = true).assertCountEquals(0); shot("c5-confirmar")
+        Printer.enabled = true
+        fault(99); tap("Fechar caixa"); see("Sem ligação", 60000); fault(0); tap("Fechar caixa")
+        see("Caixa fechada"); see("Falta 9,50 MZN"); see("2 960,00 MZN"); see("Imprimir de novo", 30000); shot("c6-fechada"); Printer.enabled = false
+        tap("Nova caixa"); see("Quanto dinheiro tem")
+        rule.onNodeWithContentDescription("Menu").press(); tap("Último fecho"); see("Falta 9,50 MZN"); tap("Sair"); see("Password")
     }
 
     @Test fun sale() = kept {
-        enter(); shot("v1-inicio")
+        enter(); see("Encoste o cartão"); shot("v1-inicio")
         nfc("99887766"); see("Cartão sem registo")
         nfc(arg("uid")); see("Saldo: 1 000,00"); product("Cerveja 2M"); product("Cerveja 2M"); product("Água"); shot("v2-produtos")
         tap("Ver pedido"); see("Cobrar 250,50"); shot("v3-pedido")

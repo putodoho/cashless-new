@@ -45,6 +45,34 @@ fun receipt(t: Transaction, s: Session, copy: String? = null): List<Line> = buil
     add(Line.Text("Ref. ${t.id.take(8)}", center = true))
 }
 
+/** Talão do fecho: fica com o dinheiro entregue, assinado pelos dois. */
+fun closingSlip(c: CashClosing, copy: String? = null): List<Line> = buildList {
+    copy?.let { add(Line.Text("*** $it ***", bold = true, center = true)) }
+    add(Line.Text("E-TICKETS", 26f, bold = true, center = true))
+    add(Line.Text(c.event, 20f, bold = true, center = true))
+    add(Line.Text("FECHO DE CAIXA", 20f, center = true))
+    add(Line.Rule)
+    add(Line.Row("Operador", c.operator))
+    add(Line.Row("Terminal", c.terminal))
+    add(Line.Row("Aberta", date(c.openedAt)))
+    add(Line.Row("Fechada", date(c.closedAt)))
+    for (l in c.lines) {
+        add(Line.Rule)
+        add(Line.Text(l.name.uppercase(), 20f, bold = true))
+        if (l.isCash) add(Line.Row("Troco inicial", money(l.opening)))
+        add(Line.Row("Recargas", money(l.recharged)))
+        add(Line.Row("Devoluções pagas", money(-l.refunded)))
+        add(Line.Row("Recargas canceladas", money(-l.reversed)))
+        add(Line.Row("Devia ter", money(l.expected)))
+        add(Line.Row("CONTADO", money(l.counted), bold = true, size = 22f))
+        add(Line.Row("Diferença", differenceText(l.difference), bold = true))
+    }
+    add(Line.Rule)
+    add(Line.Text("\nOperador:\n\n______________________________"))
+    add(Line.Text("\nRecebido por:\n\n______________________________"))
+    add(Line.Text("Ref. ${c.id.take(8)}", center = true))
+}
+
 fun codesSlip(c: CardCodes): List<Line> = listOf(
     Line.Text("E-TICKETS", 26f, bold = true, center = true),
     Line.Text("O SEU CARTÃO", 20f, bold = true, center = true),

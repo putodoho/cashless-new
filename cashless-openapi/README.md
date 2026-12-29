@@ -24,7 +24,7 @@ A base de dados tem de ser nova. O servidor recusa arrancar sobre a estrutura an
 | Perfil | Pode |
 |---|---|
 | `admin` | Tudo (Etickets) |
-| `supervisor` | Consultar tudo e aprovar cancelamentos |
+| `supervisor` | Consultar tudo, aprovar cancelamentos e tratar das caixas |
 | `recharge_operator` | Recargas, devoluções e cancelamentos no terminal |
 | `seller` | Vender nos bares a que está associado |
 | `organizer` | Gerir os seus eventos, bares, produtos, preços e vendedores |
@@ -32,6 +32,20 @@ A base de dados tem de ser nova. O servidor recusa arrancar sobre a estrutura an
 
 Um utilizador com `organizer_id` nunca vê nem altera dados de outro organizador. Taxas, limites,
 comissão, métodos de pagamento, terminais e cartões são só da Etickets.
+
+## Caixa dos operadores de recarga
+
+O operador abre a caixa com o troco inicial (`POST /pos/cash/open`). Sem caixa aberta não há recargas,
+devoluções nem cancelamentos. Há no máximo uma caixa aberta por terminal e por operador.
+
+No fim conta o dinheiro e fecha (`POST /pos/cash/:id/close`), com um valor por método de pagamento.
+Esperado = troco + recargas − devoluções pagas − recargas canceladas. A API só revela o esperado ao
+terminal depois de gravar o contado, e uma caixa fechada já não muda.
+
+A Etickets consulta em `/cash-sessions`, fecha a caixa de quem saiu sem a fechar (`/:id/close`, com motivo)
+e regista a explicação de uma diferença (`/:id/review`). Os organizadores não vêem as caixas.
+
+O troco pertence ao método com `is_cash`. A migração marca o método chamado "Dinheiro", ou cria-o.
 
 ## Estados de um evento
 

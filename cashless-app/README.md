@@ -7,9 +7,13 @@ Uma só app para vendas e recargas. O tipo do terminal, definido no painel, deci
 
 1. No painel, crie o terminal e gere o código de activação.
 2. Abra a app, escreva o código (uma só vez) e entre com o utilizador.
-3. Encoste o cartão. Também pode ler o QR ou escrever o número.
+3. Nas recargas, abra a caixa com o dinheiro que tem para trocos.
+4. Encoste o cartão. Também pode ler o QR ou escrever o número.
 
 Um cartão MIFARE Classic que ainda não exista é registado na primeira recarga.
+
+No fim do turno: Menu, **Fechar caixa**. Conta-se o dinheiro primeiro; a app só depois mostra quanto
+devia estar e imprime o talão. Sem internet não é possível abrir nem fechar.
 
 ## Compilar
 

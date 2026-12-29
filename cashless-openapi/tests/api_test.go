@@ -170,6 +170,7 @@ func newWorld(t *testing.T, settings M) world {
 		M{"payment_methods": []M{{"payment_method_id": w.method, "for_recharge": true, "for_refund": true}}})
 	w.salesTerminal, w.salesKey = terminal(t, M{"type": "sales", "bar_id": w.bar})
 	w.rechargeTerminalRef, w.rechargeKey = terminal(t, M{"type": "recharge", "event_id": w.event})
+	w.openCash(t, 0)
 	return w
 }
 
@@ -196,6 +197,11 @@ func (w world) buy(ref M, qty int, extra M) (int, M) {
 		b[k] = v
 	}
 	return call("POST", "/pos/purchases", w.seller, w.salesKey, b)
+}
+
+func (w world) openCash(t *testing.T, cents int) M {
+	t.Helper()
+	return must(t, 201, "POST", "/pos/cash/open", w.cashier, w.rechargeKey, M{"idempotency_key": uuid.NewString(), "opening_cents": cents})["cash"].(M)
 }
 
 func (w world) balance(t *testing.T, k card) float64 {

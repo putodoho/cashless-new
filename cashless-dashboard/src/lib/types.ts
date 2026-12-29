@@ -17,7 +17,7 @@ export interface Bar { id: string; organizer_id: string; event_id: string | null
 export interface BarProduct { product_id: string; name: string; category: string; catalog_price_cents: number; bar_price_cents: number | null; price_cents: number; active: boolean }
 export interface Terminal { id: string; code: string; type: 'sales' | 'recharge'; bar_id: string | null; event_id: string | null; active: boolean; last_seen_at: string | null }
 export interface Card { id: string; card_number: string; qr_code: string; nfc_uid: string | null; status: 'active' | 'blocked'; has_pin: boolean }
-export interface PaymentMethod { id: string; name: string; requires_reference: boolean; active: boolean }
+export interface PaymentMethod { id: string; name: string; requires_reference: boolean; active: boolean; is_cash: boolean }
 export interface EventMethod { payment_method_id: string; for_recharge: boolean; for_refund: boolean }
 export interface Transaction {
   id: string; type: 'recharge' | 'purchase' | 'refund' | 'reversal'; amount_cents: number; delta_cents: number;
@@ -26,6 +26,18 @@ export interface Transaction {
   operator_name?: string; terminal_code?: string; bar_name?: string; method_name?: string; card_last4?: string;
   items?: { product_id: string; product_name: string; quantity: number; unit_price_cents: number; total_cents: number }[];
 }
+export interface CashLine {
+  payment_method_id: string; name: string; is_cash: boolean; opening_cents: number; recharged_cents: number;
+  refunded_cents: number; reversed_cents: number; movements: number; expected_cents: number; counted_cents: number | null;
+}
+export interface CashSession {
+  id: string; event_id: string; terminal_code: string; event_name: string; operator_name: string;
+  opening_cents: number; opened_at: string; closed_at: string | null; closed_by: string | null; operator_id: string;
+  closed_by_name: string; close_note: string; review_note: string; reviewed_by_name: string;
+  missing_cents: number; extra_cents: number; lines?: CashLine[];
+}
+export interface CashOperator { id: string; name: string; sessions: number; open: number; missing_cents: number; extra_cents: number }
+export interface CashList { cash_sessions: CashSession[]; total: number; operators: CashOperator[] }
 export interface Group { id: string; name: string; count: number; amount_cents: number }
 export interface Report {
   event: Event;

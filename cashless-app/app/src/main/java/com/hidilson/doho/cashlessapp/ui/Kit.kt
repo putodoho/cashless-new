@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 val Blue = Color(0xFF1D4ED8)
 val Purple = Color(0xFF6D28D9)
 val Green = Color(0xFF15803D)
+val Amber = Color(0xFFB45309)
 val Red = Color(0xFFB91C1C)
 val Ink = Color(0xFF111827)
 val Muted = Color(0xFF4B5563)
@@ -108,16 +109,16 @@ fun Pair(label: String, value: String, bold: Boolean = false, size: TextUnit = 1
 
 /** Teclado próprio: teclas grandes, sempre no mesmo sítio e sem abrir o teclado do Android. */
 @Composable
-fun Keypad(value: String, max: Int, onChange: (String) -> Unit, enabled: Boolean = true) {
+fun Keypad(value: String, max: Int, onChange: (String) -> Unit, enabled: Boolean = true, comma: Boolean = false) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (row in listOf("123", "456", "789", "C0<")) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (row in listOf("123", "456", "789", if (comma) ",0<" else "C0<")) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (k in row) Box(
                 Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(12.dp)).background(Color.White)
                     .clickable(enabled, onClickLabel = null) {
                         when (k) { 'C' -> onChange(""); '<' -> onChange(value.dropLast(1)); else -> if (value.length < max) onChange(value + k) }
-                    }.semantics { contentDescription = when (k) { 'C' -> "Limpar"; '<' -> "Apagar"; else -> k.toString() } },
+                    }.semantics { contentDescription = when (k) { 'C' -> "Limpar"; '<' -> "Apagar"; ',' -> "Vírgula"; else -> k.toString() } },
                 contentAlignment = Alignment.Center,
-            ) { T(when (k) { 'C' -> "Limpar"; '<' -> "Apagar"; else -> k.toString() }, if (k.isDigit()) 26.sp else 16.sp, bold = true) }
+            ) { T(when (k) { 'C' -> "Limpar"; '<' -> "Apagar"; else -> k.toString() }, if (k.isDigit() || k == ',') 26.sp else 16.sp, bold = true) }
         }
     }
 }

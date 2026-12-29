@@ -80,6 +80,7 @@ func TestOrganizerPreparesEvent(t *testing.T) {
 	must(t, 200, "PUT", "/events/"+ev+"/payment-methods", admin, "", M{"payment_methods": []M{{"payment_method_id": w.method, "for_recharge": true}}})
 	_, w.salesKey = terminal(t, M{"type": "sales", "bar_id": bar})
 	_, w.rechargeKey = terminal(t, M{"type": "recharge", "event_id": ev})
+	w.openCash(t, 0)
 	k := newCard(t)
 	ok2(t, 201)(w.recharge(k, 50000))
 	ok2(t, 201)(w.buy(k.nfc(), 1, M{"expected_total_cents": 10005}))

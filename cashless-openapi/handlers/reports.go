@@ -14,7 +14,7 @@ import (
 func (h *Handler) ListTransactions(c *gin.Context) {
 	q := h.DB.Model(&models.Transaction{}).Joins("JOIN events e ON e.id = transactions.event_id")
 	q, err := scope(c, q, "e.organizer_id")
-	for _, p := range []string{"event_id", "bar_id", "terminal_id", "operator_id", "wallet_id"} {
+	for _, p := range []string{"event_id", "bar_id", "terminal_id", "operator_id", "wallet_id", "cash_session_id"} {
 		if err == nil {
 			q, err = filter(c, q, p, "transactions."+p)
 		}

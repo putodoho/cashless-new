@@ -16,9 +16,9 @@ import (
 
 // Money contém todas as operações que alteram saldos.
 //
-// Ordem dos bloqueios, igual em todas: evento (partilhado), cartão (partilhado),
-// carteira (exclusivo). O fecho do evento e o bloqueio do cartão esperam pelas
-// operações em curso e impedem as seguintes.
+// Ordem dos bloqueios, igual em todas: evento (partilhado), caixa (partilhado), cartão
+// (partilhado), carteira (exclusivo). O fecho do evento, o fecho da caixa e o bloqueio do
+// cartão esperam pelas operações em curso e impedem as seguintes.
 type Money struct{ DB *gorm.DB }
 
 // Actor identifica quem opera e em que terminal; vem sempre da autenticação.
@@ -225,6 +225,10 @@ func (m Money) Recharge(a Actor, in RechargeInput) (*models.Transaction, error) 
 		if err := requireActive(event); err != nil {
 			return nil, err
 		}
+		cash, err := lockCash(tx, a, event.ID)
+		if err != nil {
+			return nil, err
+		}
 		if in.AmountCents > event.MaxRechargeCents {
 			return nil, fail(400, "over_limit", "valor acima do limite de recarga")
 		}
@@ -255,7 +259,7 @@ func (m Money) Recharge(a Actor, in RechargeInput) (*models.Transaction, error) 
 		if err != nil {
 			return nil, err
 		}
-		t.PaymentMethodID, t.Reference, t.IdentifiedBy = &in.PaymentMethodID, in.Reference, in.Card.By
+		t.PaymentMethodID, t.Reference, t.IdentifiedBy, t.CashSessionID = &in.PaymentMethodID, in.Reference, in.Card.By, cash
 		return t, nil
 	})
 }
@@ -476,6 +480,10 @@ func (m Money) Refund(a Actor, in RefundInput) (*models.Transaction, error) {
 		if err != nil {
 			return nil, err
 		}
+		cash, err := lockCash(tx, a, event.ID)
+		if err != nil {
+			return nil, err
+		}
 		if err := checkMethod(tx, event.ID, in.PaymentMethodID, "for_refund", in.Reference); err != nil {
 			return nil, err
 		}
@@ -508,6 +516,7 @@ func (m Money) Refund(a Actor, in RefundInput) (*models.Transaction, error) {
 			return nil, err
 		}
 		t.FeeCents, t.PaymentMethodID, t.Reference, t.IdentifiedBy = q.FeeCents, &in.PaymentMethodID, in.Reference, in.Card.By
+		t.CashSessionID = cash
 		return t, nil
 	})
 }
@@ -552,6 +561,10 @@ func (m Money) Reverse(a Actor, txID uuid.UUID, in ReverseInput) (*models.Transa
 		if err := requireActive(event); err != nil {
 			return nil, err
 		}
+		cash, err := lockCash(tx, a, event.ID)
+		if err != nil {
+			return nil, err
+		}
 		var orig models.Transaction
 		err = tx.First(&orig, "id = ? AND event_id = ?", txID, event.ID).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -586,7 +599,7 @@ func (m Money) Reverse(a Actor, txID uuid.UUID, in ReverseInput) (*models.Transa
 			return nil, err
 		}
 		t.BarID, t.PaymentMethodID, t.ReversesID = orig.BarID, orig.PaymentMethodID, &orig.ID
-		t.Reason, t.ApprovedBy, t.IdentifiedBy = in.Reason, approver, "transaction"
+		t.Reason, t.ApprovedBy, t.IdentifiedBy, t.CashSessionID = in.Reason, approver, "transaction", cash
 		return t, nil
 	})
 }

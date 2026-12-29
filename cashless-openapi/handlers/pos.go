@@ -59,7 +59,17 @@ func (h *Handler) UpdateTerminal(c *gin.Context) {
 		// Revogar é definitivo para este aparelho: voltar a usá-lo exige novo código.
 		f["key_hash"], f["activation_hash"], f["activation_expires_at"] = nil, nil, nil
 	}
-	update[models.Terminal](h, c, "terminal.updated", f)
+	update(h, c, "terminal.updated", f, func(tx *gorm.DB, t models.Terminal) error {
+		if in.EventID == nil || (t.EventID != nil && *t.EventID == *in.EventID) {
+			return nil
+		}
+		var open int64
+		err := tx.Model(&models.CashSession{}).Where("terminal_id = ? AND closed_at IS NULL", t.ID).Count(&open).Error
+		if err == nil && open > 0 {
+			err = bad(409, "cash_open", "este terminal tem a caixa aberta; feche-a antes de o mudar de evento")
+		}
+		return err
+	})
 }
 
 // NewActivationCode gera um código de uso único. A chave actual só é trocada
@@ -337,6 +347,9 @@ func (h *Handler) Session(c *gin.Context) {
 			JOIN event_payment_methods em ON em.payment_method_id = m.id
 			WHERE em.event_id = ? AND m.active ORDER BY m.name`, e.ID).Scan(&ms).Error
 		out["payment_methods"] = ms
+		if err == nil {
+			out["cash"], err = h.openCash(a)
+		}
 	}
 	send(c, 200, out, err)
 }

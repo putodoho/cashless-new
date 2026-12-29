@@ -4,7 +4,7 @@ import { canManage, useUser } from '@/components/shell';
 import { Badge, Button, Check, ErrorBox, Field, FormModal, LinkButton, MoneyField, PageHeader, Select, Table } from '@/components/ui';
 import { api, useApi } from '@/lib/api';
 import { date, EVENT_STATUS, fromCents, money, percent, toCents, toLocalInput } from '@/lib/format';
-import type { Bar, Event, EventMethod, FeeType, Organizer, PaymentMethod, Terminal } from '@/lib/types';
+import type { Bar, CashList, Event, EventMethod, FeeType, Organizer, PaymentMethod, Terminal } from '@/lib/types';
 import { Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -78,10 +78,22 @@ export default function EventsPage() {
             load.reload();
           }}>
           <p>As vendas e recargas param de imediato e começa o prazo de {action.event.refund_window_hours} horas para devoluções. <strong>Não é possível reabrir.</strong></p>
+          <OpenCash event={action.event} />
           <Field label={`Escreva "${action.event.name}" para confirmar`} name="name" required autoComplete="off" />
         </FormModal>
       )}
     </>
+  );
+}
+
+/** Avisa que há operadores com dinheiro por contar. Não impede o fecho: as devoluções continuam. */
+function OpenCash({ event }: { event: Event }) {
+  const { data } = useApi<CashList>(`/cash-sessions?status=open&event_id=${event.id}`);
+  if (!data?.total) return null;
+  return (
+    <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+      {data.total === 1 ? 'Há 1 caixa aberta' : `Há ${data.total} caixas abertas`}: {data.operators.map((o) => o.name).join(', ')}. Podem continuar a devolver saldo, mas não se esqueça de as mandar fechar.
+    </p>
   );
 }
 
