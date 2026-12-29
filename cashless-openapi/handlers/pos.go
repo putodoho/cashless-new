@@ -154,13 +154,13 @@ func (in cardInput) card() (k models.Card, err error) {
 	k = models.Card{CardNumber: strings.ReplaceAll(in.CardNumber, " ", ""), QRCode: strings.TrimSpace(in.QRCode),
 		Technology: in.Technology, Status: "active"}
 	if k.CardNumber == "" {
-		k.CardNumber = services.RandomFrom("0123456789", 12)
+		k.CardNumber = services.NewCardNumber()
 	}
 	if !numberFormat.MatchString(k.CardNumber) {
 		return k, bad(400, "invalid_number", "o número do cartão deve ter 6 a 20 dígitos")
 	}
 	if k.QRCode == "" {
-		k.QRCode = "QR" + services.RandomHex(16)
+		k.QRCode = services.NewQRCode()
 	}
 	if k.Technology == "" {
 		k.Technology = "mifare_classic_1k"
@@ -370,6 +370,60 @@ func (h *Handler) LookupCard(c *gin.Context) {
 		"balance_cents": balance, "transactions": txs}, err)
 }
 
+// Operation diz se uma operação enviada chegou a ser registada, para quando a
+// app ficou sem resposta. Nunca executa nada.
+func (h *Handler) Operation(c *gin.Context) {
+	key, ok := paramID(c, "key")
+	if !ok {
+		return
+	}
+	txs := []models.Transaction{}
+	err := h.DB.Select(txColumns).Preload("Items").
+		Where("terminal_id = ? AND idempotency_key = ?", actor(c).Terminal.ID, key).Find(&txs).Error
+	if len(txs) == 0 {
+		send(c, 200, gin.H{"transaction": nil}, err)
+		return
+	}
+	send(c, 200, gin.H{"transaction": txs[0]}, err)
+}
+
+// MyTransactions lista o que este operador fez neste terminal.
+func (h *Handler) MyTransactions(c *gin.Context) {
+	a := actor(c)
+	limit, offset := page(c)
+	txs := []models.Transaction{}
+	err := h.DB.Select(txColumns).Preload("Items").
+		Where("terminal_id = ? AND operator_id = ?", a.Terminal.ID, a.User.ID).
+		Order("created_at DESC").Limit(limit).Offset(offset).Find(&txs).Error
+	send(c, 200, gin.H{"transactions": txs}, err)
+}
+
+// CardCodes devolve número e QR para imprimir. Exige o cartão físico num
+// terminal de recarga, porque com o QR podem fazer-se compras.
+func (h *Handler) CardCodes(c *gin.Context) {
+	var ref services.CardRef
+	if !bind(c, &ref) {
+		return
+	}
+	a := actor(c)
+	err := h.checkOperator(a)
+	if err == nil && (a.Terminal.Type != models.TerminalRecharge || ref.By != "nfc") {
+		err = bad(403, "card_required", "encoste o cartão num terminal de recarga")
+	}
+	var k *models.Card
+	if err == nil {
+		k, err = services.FindCard(h.DB, ref)
+	}
+	if err == nil && k.Status != "active" {
+		err = bad(403, "card_blocked", "cartão bloqueado")
+	}
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(200, gin.H{"card_number": k.CardNumber, "qr_code": k.QRCode})
+}
+
 func (h *Handler) SetCardPIN(c *gin.Context) {
 	var in struct {
 		Card services.CardRef `json:"card" binding:"required"`
@@ -406,11 +460,23 @@ func (h *Handler) SetCardPIN(c *gin.Context) {
 	send(c, 200, gin.H{"message": "PIN definido"}, err)
 }
 
+// sendTx responde com os nomes de que o recibo precisa. A operação já está gravada:
+// se esta leitura falhar, responde na mesma com sucesso.
+func (h *Handler) sendTx(c *gin.Context, t *models.Transaction, err error) {
+	if err == nil {
+		var full models.Transaction
+		if h.DB.Select(txColumns).Preload("Items").First(&full, "id = ?", t.ID).Error == nil {
+			t = &full
+		}
+	}
+	send(c, 201, t, err)
+}
+
 func (h *Handler) Recharge(c *gin.Context) {
 	var in services.RechargeInput
 	if bind(c, &in) {
 		t, err := h.Money.Recharge(actor(c), in)
-		send(c, 201, t, err)
+		h.sendTx(c, t, err)
 	}
 }
 
@@ -418,7 +484,7 @@ func (h *Handler) Purchase(c *gin.Context) {
 	var in services.PurchaseInput
 	if bind(c, &in) {
 		t, err := h.Money.Purchase(actor(c), in)
-		send(c, 201, t, err)
+		h.sendTx(c, t, err)
 	}
 }
 
@@ -436,7 +502,7 @@ func (h *Handler) Refund(c *gin.Context) {
 	var in services.RefundInput
 	if bind(c, &in) {
 		t, err := h.Money.Refund(actor(c), in)
-		send(c, 201, t, err)
+		h.sendTx(c, t, err)
 	}
 }
 
@@ -445,6 +511,6 @@ func (h *Handler) Reverse(c *gin.Context) {
 	id, ok := paramID(c, "id")
 	if ok && bind(c, &in) {
 		t, err := h.Money.Reverse(actor(c), id, in)
-		send(c, 201, t, err)
+		h.sendTx(c, t, err)
 	}
 }

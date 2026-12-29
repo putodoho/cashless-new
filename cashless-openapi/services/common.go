@@ -116,6 +116,31 @@ func NormalizeUID(s string) (string, error) {
 	return s, nil
 }
 
+// checkDigit calcula o dígito de controlo (Luhn), que detecta um dígito errado
+// e quase todas as trocas de dígitos vizinhos.
+func checkDigit(digits string) byte {
+	sum := 0
+	for i := range len(digits) {
+		d := int(digits[len(digits)-1-i] - '0')
+		if i%2 == 0 {
+			if d *= 2; d > 9 {
+				d -= 9
+			}
+		}
+		sum += d
+	}
+	return byte('0' + (10-sum%10)%10)
+}
+
+// NewCardNumber gera 11 dígitos aleatórios e um de controlo.
+func NewCardNumber() string {
+	n := RandomFrom("123456789", 1) + RandomFrom("0123456789", 10)
+	return n + string(checkDigit(n))
+}
+
+// NewQRCode é aleatório e independente do número: quem vê um não descobre o outro.
+func NewQRCode() string { return "QR" + RandomHex(16) }
+
 type CardRef struct {
 	By    string `json:"by" form:"by" binding:"required,oneof=nfc qr number"`
 	Value string `json:"value" form:"value" binding:"required,max=200"`

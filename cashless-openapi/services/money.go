@@ -33,6 +33,8 @@ type RechargeInput struct {
 	AmountCents     int64     `json:"amount_cents" binding:"required,min=1"`
 	PaymentMethodID uuid.UUID `json:"payment_method_id" binding:"required"`
 	Reference       string    `json:"reference" binding:"max=100"`
+	// Regista o cartão nesta recarga se ainda não existir. Só com leitura NFC.
+	RegisterIfNew bool `json:"register_if_new"`
 }
 
 type PurchaseItem struct {
@@ -230,6 +232,10 @@ func (m Money) Recharge(a Actor, in RechargeInput) (*models.Transaction, error) 
 			return nil, err
 		}
 		card, err := FindCard(tx, in.Card)
+		var notFound *Error
+		if errors.As(err, &notFound) && notFound.Code == "card_not_found" && in.RegisterIfNew && in.Card.By == "nfc" {
+			card, err = registerCard(tx, a, in.Card)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -252,6 +258,25 @@ func (m Money) Recharge(a Actor, in RechargeInput) (*models.Transaction, error) 
 		t.PaymentMethodID, t.Reference, t.IdentifiedBy = &in.PaymentMethodID, in.Reference, in.Card.By
 		return t, nil
 	})
+}
+
+// registerCard cria o cartão na mesma transação da recarga: ou ficam os dois, ou nenhum.
+func registerCard(tx *gorm.DB, a Actor, ref CardRef) (*models.Card, error) {
+	uid, err := NormalizeUID(ref.Value)
+	if err != nil {
+		return nil, err
+	}
+	// Dois terminais podem ler o mesmo cartão novo ao mesmo tempo; só um o cria.
+	r := tx.Exec(`INSERT INTO cards (card_number, qr_code, nfc_uid) VALUES (?, ?, ?)
+		ON CONFLICT (nfc_uid) DO NOTHING`, NewCardNumber(), NewQRCode(), uid)
+	if r.Error != nil {
+		return nil, r.Error
+	}
+	card, err := FindCard(tx, ref)
+	if err == nil && r.RowsAffected == 1 {
+		err = Audit(tx, a.User.ID, "card.registered", card.ID.String(), map[string]string{"terminal": a.Terminal.Code})
+	}
+	return card, err
 }
 
 func (m Money) Purchase(a Actor, in PurchaseInput) (*models.Transaction, error) {

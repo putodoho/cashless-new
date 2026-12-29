@@ -508,6 +508,69 @@ func TestImportCardsAndNames(t *testing.T) {
 	}
 }
 
+func TestRegisterOnRecharge(t *testing.T) {
+	w := newWorld(t, nil)
+	k := card{uid: "2B" + strings.ToUpper(uuid.NewString()[:6])}
+	wantCode(t, "card_not_found", must(t, 404, "POST", "/pos/cards/lookup", w.cashier, w.rechargeKey, k.nfc()))
+	c, r := w.recharge(k, 1000)
+	wantCode(t, "card_not_found", ok(t, 404, c, r))
+	body := func(ref M, cents int) M {
+		return M{"idempotency_key": uuid.NewString(), "card": ref, "amount_cents": cents, "payment_method_id": w.method, "register_if_new": true}
+	}
+	must(t, 404, "POST", "/pos/recharges", w.cashier, w.rechargeKey, body(M{"by": "qr", "value": "inventado"}, 1000))
+	// Uma recarga recusada não deixa o cartão registado.
+	must(t, 400, "POST", "/pos/recharges", w.cashier, w.rechargeKey, body(k.nfc(), 999999999))
+	must(t, 404, "POST", "/pos/cards/lookup", w.cashier, w.rechargeKey, k.nfc())
+
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if c, r := call("POST", "/pos/recharges", w.cashier, w.rechargeKey, body(k.nfc(), 1000)); c != 201 {
+				t.Errorf("recarga: %d %v", c, r)
+			}
+		}()
+	}
+	wg.Wait()
+	if b := w.balance(t, k); b != 10000 {
+		t.Fatalf("saldo %v", b)
+	}
+	codes := must(t, 200, "POST", "/pos/cards/codes", w.cashier, w.rechargeKey, k.nfc())
+	n := codes["card_number"].(string)
+	sum := 0
+	for i := range n { // Luhn, calculado aqui de forma independente
+		d := int(n[len(n)-1-i] - '0')
+		if i%2 == 1 {
+			d = d*2/10 + d*2%10
+		}
+		sum += d
+	}
+	if len(n) != 12 || sum%10 != 0 || strings.Contains(codes["qr_code"].(string), n) {
+		t.Fatalf("códigos: %v", codes)
+	}
+	must(t, 403, "POST", "/pos/cards/codes", w.cashier, w.rechargeKey, M{"by": "number", "value": n})
+	must(t, 403, "POST", "/pos/cards/codes", w.seller, w.salesKey, k.nfc())
+}
+
+func TestOperationStatusAndMine(t *testing.T) {
+	w, k := newWorld(t, nil), newCard(t)
+	key := uuid.NewString()
+	if r := must(t, 200, "GET", "/pos/operations/"+key, w.cashier, w.rechargeKey, nil); r["transaction"] != nil {
+		t.Fatal("não devia existir")
+	}
+	must(t, 201, "POST", "/pos/recharges", w.cashier, w.rechargeKey, M{"idempotency_key": key, "card": k.nfc(), "amount_cents": 1000, "payment_method_id": w.method})
+	if r := must(t, 200, "GET", "/pos/operations/"+key, w.cashier, w.rechargeKey, nil); r["transaction"] == nil {
+		t.Fatal("devia existir")
+	}
+	if r := must(t, 200, "GET", "/pos/operations/"+key, w.seller, w.salesKey, nil); r["transaction"] != nil {
+		t.Fatal("outro terminal não pode ver")
+	}
+	if r := must(t, 200, "GET", "/pos/transactions", w.cashier, w.rechargeKey, nil); len(r["transactions"].([]any)) != 1 {
+		t.Fatalf("lista: %v", r)
+	}
+}
+
 func TestRefusesOldDatabase(t *testing.T) {
 	if err := db.Exec("CREATE DATABASE antiga").Error; err != nil {
 		t.Fatal(err)
