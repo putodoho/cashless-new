@@ -98,6 +98,9 @@ func New(db *gorm.DB, cfg *config.Config) (*gin.Engine, error) {
 	manage.GET("/terminals", h.ListTerminals)
 	manage.GET("/payment-methods", h.ListPaymentMethods)
 	manage.POST("/events/:id/submit", h.SubmitEvent)
+	// Num organizador, estas duas exigem livre passe.
+	manage.POST("/events/:id/activate", h.ActivateEvent)
+	manage.PATCH("/terminals/:id", h.UpdateTerminal)
 
 	// Caixas dos operadores de recarga: administrador e supervisor da Etickets.
 	cash := auth.Group("/cash-sessions", middleware.Roles(models.RoleAdmin, models.RoleSuper))
@@ -110,12 +113,11 @@ func New(db *gorm.DB, cfg *config.Config) (*gin.Engine, error) {
 	admin := auth.Group("", middleware.Roles(models.RoleAdmin))
 	admin.GET("/organizers", h.ListOrganizers)
 	admin.POST("/organizers", h.CreateOrganizer)
-	admin.POST("/events/:id/activate", h.ActivateEvent)
+	admin.PUT("/organizers/:id/free-pass", h.SetPass)
 	admin.POST("/events/:id/return", h.ReturnEvent)
 	admin.POST("/events/:id/close", h.CloseEvent)
 	admin.PUT("/events/:id/payment-methods", h.SetEventMethods)
 	admin.POST("/terminals", h.CreateTerminal)
-	admin.PATCH("/terminals/:id", h.UpdateTerminal)
 	admin.POST("/terminals/:id/activation-code", h.NewActivationCode)
 	admin.GET("/cards", h.ListCards)
 	admin.POST("/cards", h.CreateCard)

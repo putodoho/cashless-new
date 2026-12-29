@@ -33,6 +33,22 @@ type Organizer struct {
 	Name      string    `json:"name"`
 	Active    bool      `json:"active"`
 	CreatedAt time.Time `json:"created_at"`
+	// Livre passe e condições com que nascem os eventos abertos por ele.
+	FreePass          bool                     `json:"free_pass"`
+	CommissionBP      int64                    `json:"commission_bp" gorm:"column:commission_bp"`
+	RefundWindowHours int                      `json:"refund_window_hours" gorm:"default:12"`
+	FeeDuringType     string                   `json:"fee_during_type" gorm:"default:percent"`
+	FeeDuringValue    int64                    `json:"fee_during_value"`
+	FeeAfterType      string                   `json:"fee_after_type" gorm:"default:percent"`
+	FeeAfterValue     int64                    `json:"fee_after_value"`
+	PaymentMethods    []OrganizerPaymentMethod `json:"payment_methods"`
+}
+
+type OrganizerPaymentMethod struct {
+	OrganizerID     uuid.UUID `json:"-"`
+	PaymentMethodID uuid.UUID `json:"payment_method_id" binding:"required"`
+	ForRecharge     bool      `json:"for_recharge"`
+	ForRefund       bool      `json:"for_refund"`
 }
 
 type User struct {
@@ -122,6 +138,7 @@ type Terminal struct {
 	ID                  uuid.UUID  `json:"id" gorm:"default:gen_random_uuid()"`
 	Code                string     `json:"code"`
 	Type                string     `json:"type"`
+	OrganizerID         *uuid.UUID `json:"organizer_id"`
 	BarID               *uuid.UUID `json:"bar_id"`
 	EventID             *uuid.UUID `json:"event_id"`
 	Active              bool       `json:"active"`

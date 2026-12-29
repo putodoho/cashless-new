@@ -1,15 +1,16 @@
 'use client';
 
 import { canManage, useUser } from '@/components/shell';
-import { Badge, Button, Check, ErrorBox, Field, FormModal, LinkButton, MoneyField, PageHeader, Select, Table } from '@/components/ui';
+import { Badge, Button, ErrorBox, Field, FormModal, LinkButton, MoneyField, PageHeader, Select, Table } from '@/components/ui';
 import { api, useApi } from '@/lib/api';
-import { date, EVENT_STATUS, fromCents, money, percent, toCents, toLocalInput } from '@/lib/format';
+import { date, EVENT_STATUS, fromCents, money, percent, toCents, toLocalInput, toPercent } from '@/lib/format';
+import { FeeFields, MethodChecks, readFees, readMethods } from '@/components/terms';
 import type { Bar, CashList, Event, EventMethod, FeeType, Organizer, PaymentMethod, Terminal } from '@/lib/types';
 import { Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 
-type Action = { kind: 'new' } | { kind: 'edit' | 'submit' | 'return' | 'activate' | 'close' | 'methods'; event: Event };
+type Action = { kind: 'new' } | { kind: 'edit' | 'submit' | 'open' | 'return' | 'activate' | 'close' | 'methods'; event: Event };
 
 const pending = (e: Event) => e.status === 'draft' || e.status === 'submitted';
 const feeText = (type: FeeType, value: number) => (type === 'percent' ? percent(value) : money(value));
@@ -18,6 +19,7 @@ export default function EventsPage() {
   const me = useUser();
   const admin = me.role === 'admin';
   const manage = canManage(me);
+  const pass = !!me.free_pass;
   const load = useApi<{ events: Event[] }>('/events');
   const orgs = useApi<{ organizers: Organizer[] }>(admin ? '/organizers' : null);
   const [action, setAction] = useState<Action>();
@@ -26,7 +28,7 @@ export default function EventsPage() {
 
   return (
     <>
-      <PageHeader title="Eventos" text={manage && !admin ? 'Crie o evento, associe-lhe bares, produtos e vendedores, e envie-o para aprovação.' : undefined}>{manage && <Button onClick={() => setAction({ kind: 'new' })}><Plus className="h-4 w-4" />Novo evento</Button>}</PageHeader>
+      <PageHeader title="Eventos" text={pass ? 'Os eventos que criar ficam logo activos. Associe-lhes bares, produtos, vendedores e terminais.' : manage && !admin ? 'Crie o evento, associe-lhe bares, produtos e vendedores, e envie-o para aprovação.' : undefined}>{manage && <Button onClick={() => setAction({ kind: 'new' })}><Plus className="h-4 w-4" />Novo evento</Button>}</PageHeader>
       <Table rows={load.data?.events} load={load} id={(e) => e.id} empty="Ainda não há eventos." cols={[
         { head: 'Evento', cell: (e) => (
           <>
@@ -41,18 +43,19 @@ export default function EventsPage() {
         { head: 'Estado', cell: (e) => <Badge tone={e.status === 'active' ? 'green' : e.status === 'submitted' ? 'amber' : e.status === 'draft' ? 'blue' : 'gray'}>{EVENT_STATUS[e.status]}</Badge> },
         ...(manage ? [{ head: '', cell: (e: Event) => (
           <div className="flex flex-wrap justify-end gap-x-3">
-            {(admin || e.status === 'draft') && <LinkButton onClick={() => setAction({ kind: 'edit', event: e })}>Editar</LinkButton>}
-            {!admin && e.status === 'draft' && <LinkButton onClick={() => setAction({ kind: 'submit', event: e })}>Enviar para aprovação</LinkButton>}
+            {(admin || e.status === 'draft' || (pass && e.status !== 'closed')) && <LinkButton onClick={() => setAction({ kind: 'edit', event: e })}>Editar</LinkButton>}
+            {!admin && !pass && e.status === 'draft' && <LinkButton onClick={() => setAction({ kind: 'submit', event: e })}>Enviar para aprovação</LinkButton>}
             {admin && <LinkButton onClick={() => setAction({ kind: 'methods', event: e })}>Pagamentos</LinkButton>}
             {admin && e.status !== 'closed' && <Link href={`/dashboard/terminals?event=${e.id}`} className="flex min-h-8 items-center px-1 font-medium text-blue-700 hover:underline">Terminais</Link>}
             {admin && e.status === 'submitted' && <LinkButton onClick={() => setAction({ kind: 'return', event: e })}>Devolver</LinkButton>}
             {admin && pending(e) && <LinkButton onClick={() => setAction({ kind: 'activate', event: e })}>{e.status === 'submitted' ? 'Rever e aprovar' : 'Activar'}</LinkButton>}
+            {pass && pending(e) && <LinkButton onClick={() => setAction({ kind: 'open', event: e })}>Activar</LinkButton>}
             {admin && e.status === 'active' && <LinkButton onClick={() => setAction({ kind: 'close', event: e })}>Fechar evento</LinkButton>}
           </div>
         ) }] : []),
       ]} />
-      {action?.kind === 'new' && <EventForm admin={admin} organizers={orgs.data?.organizers ?? []} onClose={close} onSaved={load.reload} />}
-      {action?.kind === 'edit' && <EventForm admin={admin} event={action.event} organizers={[]} onClose={close} onSaved={load.reload} />}
+      {action?.kind === 'new' && <EventForm admin={admin} pass={pass} organizers={orgs.data?.organizers ?? []} onClose={close} onSaved={load.reload} />}
+      {action?.kind === 'edit' && <EventForm admin={admin} pass={pass} event={action.event} organizers={[]} onClose={close} onSaved={load.reload} />}
       {action?.kind === 'methods' && <Methods event={action.event} onClose={close} />}
       {action?.kind === 'activate' && (
         <Approve event={action.event} onClose={close} onSaved={load.reload} />
@@ -62,6 +65,12 @@ export default function EventsPage() {
           onSubmit={async () => { await api('POST', `/events/${action.event.id}/submit`); load.reload(); }}>
           <p>A Etickets vai rever o evento, definir taxas e comissão e preparar os terminais.</p>
           <p>Depois de enviar, já não pode mudar o nome nem as datas. Bares, produtos, preços e vendedores continuam nas suas mãos.</p>
+        </FormModal>
+      )}
+      {action?.kind === 'open' && (
+        <FormModal title={`Activar ${action.event.name}`} submit="Activar" onClose={close}
+          onSubmit={async () => { await api('POST', `/events/${action.event.id}/activate`); load.reload(); }}>
+          <p>O evento passa logo a aceitar recargas e vendas, com a comissão e as taxas que acordou com a Etickets.</p>
         </FormModal>
       )}
       {action?.kind === 'return' && (
@@ -95,13 +104,6 @@ function OpenCash({ event }: { event: Event }) {
       {data.total === 1 ? 'Há 1 caixa aberta' : `Há ${data.total} caixas abertas`}: {data.operators.map((o) => o.name).join(', ')}. Podem continuar a devolver saldo, mas não se esqueça de as mandar fechar.
     </p>
   );
-}
-
-/** "3,5" → 350 pontos base. */
-function toPercent(text: string) {
-  const bp = toCents(text);
-  if (bp > 10000) throw new Error('A percentagem não pode passar de 100%.');
-  return bp;
 }
 
 /** Mostra à Etickets o que o organizador preparou e o que ainda falta antes de abrir. */
@@ -143,19 +145,7 @@ function Approve({ event: e, onClose, onSaved }: { event: Event; onClose: () => 
   );
 }
 
-function EventForm({ admin, event: e, organizers, onClose, onSaved }: { admin: boolean; event?: Event; organizers: Organizer[]; onClose: () => void; onSaved: () => void }) {
-  const [during, setDuring] = useState<FeeType>(e?.fee_during_type ?? 'percent');
-  const [after, setAfter] = useState<FeeType>(e?.fee_after_type ?? 'percent');
-  const fee = (label: string, name: string, type: FeeType, setType: (t: FeeType) => void, value: number) => (
-    <div className="grid grid-cols-2 gap-3">
-      <Select label={label} value={type} onChange={(x) => setType(x.target.value as FeeType)}>
-        <option value="percent">Percentagem</option>
-        <option value="fixed">Valor fixo</option>
-      </Select>
-      {/* Percentagem e centavos usam a mesma escala: 10,00% = 1000 e 10,00 MZN = 1000. */}
-      <Field label={type === 'percent' ? 'Taxa (%)' : 'Taxa (MZN)'} name={name} inputMode="decimal" defaultValue={fromCents(value)} required />
-    </div>
-  );
+function EventForm({ admin, pass, event: e, organizers, onClose, onSaved }: { admin: boolean; pass: boolean; event?: Event; organizers: Organizer[]; onClose: () => void; onSaved: () => void }) {
   return (
     <FormModal title={e ? `Editar ${e.name}` : 'Novo evento'} onClose={onClose} onSubmit={async (f) => {
       const text = (k: string) => String(f.get(k));
@@ -173,15 +163,12 @@ function EventForm({ admin, event: e, organizers, onClose, onSaved }: { admin: b
         ...basic,
         ...(f.has('commission') ? { commission_bp: toPercent(text('commission')) } : {}),
         max_recharge_cents: toCents(text('max_recharge')),
-        refund_window_hours: Number(text('refund_window_hours')),
-        fee_during_type: during, fee_during_value: toCents(text('fee_during')),
-        fee_after_type: after, fee_after_value: toCents(text('fee_after')),
+        ...readFees(f),
         pin_threshold_cents: toCents(text('pin_threshold')),
         no_pin_daily_limit_cents: toCents(text('no_pin_daily')),
         cancel_approval_cents: toCents(text('cancel_approval')),
         cancel_approval_minutes: Number(text('cancel_minutes')),
       };
-      if ((during === 'percent' && body.fee_during_value > 10000) || (after === 'percent' && body.fee_after_value > 10000)) throw new Error('A taxa não pode passar de 100%.');
       await (e ? api('PATCH', `/events/${e.id}`, body) : api('POST', '/events', { ...body, organizer_id: text('organizer_id') }));
       onSaved();
     }}>
@@ -196,14 +183,12 @@ function EventForm({ admin, event: e, organizers, onClose, onSaved }: { admin: b
         <Field label="Início" name="starts_at" type="datetime-local" defaultValue={e && toLocalInput(e.starts_at)} required />
         <Field label="Fim previsto" name="ends_at" type="datetime-local" defaultValue={e && toLocalInput(e.ends_at)} required />
       </div>
-      {!admin && <p className="text-sm text-gray-700">As taxas, os limites e a comissão são definidos pela Etickets na aprovação.</p>}
+      {!admin && <p className="text-sm text-gray-700">{pass ? (e ? 'As taxas e a comissão são as acordadas com a Etickets.' : 'O evento fica activo assim que guardar, com as taxas e a comissão acordadas com a Etickets.') : 'As taxas, os limites e a comissão são definidos pela Etickets na aprovação.'}</p>}
       {admin && (
         <>
           <Field label="Comissão da Etickets sobre as vendas (%)" name="commission" inputMode="decimal" defaultValue={fromCents(e?.commission_bp ?? 0)} disabled={e?.status === 'closed'} required />
           <h3 className="border-t border-gray-200 pt-4 font-semibold">Devoluções</h3>
-          {fee('Taxa durante o evento', 'fee_during', during, setDuring, e?.fee_during_value ?? 0)}
-          {fee('Taxa depois do evento', 'fee_after', after, setAfter, e?.fee_after_value ?? 0)}
-          <Field label="Prazo depois do fecho (horas)" name="refund_window_hours" type="number" min={0} max={8760} defaultValue={e?.refund_window_hours ?? 12} required />
+          <FeeFields value={e} />
           <h3 className="border-t border-gray-200 pt-4 font-semibold">Limites de segurança</h3>
           <MoneyField label="Recarga máxima" name="max_recharge" defaultValue={fromCents(e?.max_recharge_cents ?? 1000000)} required />
           <div className="grid gap-3 sm:grid-cols-2">
@@ -225,24 +210,12 @@ function Methods({ event, onClose }: { event: Event; onClose: () => void }) {
   return (
     <FormModal title={`Pagamentos em ${event.name}`} onClose={onClose} onSubmit={async (f) => {
       if (!all.data || !current.data) throw new Error('Aguarde que a lista carregue.');
-      const payment_methods = all.data.payment_methods
-        .map((m) => ({ payment_method_id: m.id, for_recharge: f.has(m.id + ':in'), for_refund: f.has(m.id + ':out') }))
-        .filter((m) => m.for_recharge || m.for_refund);
+      const payment_methods = readMethods(f, all.data.payment_methods);
       await api('PUT', `/events/${event.id}/payment-methods`, { payment_methods });
     }}>
       <ErrorBox>{all.error || current.error}</ErrorBox>
       {!ready && !all.error && !current.error && <p role="status">A carregar…</p>}
-      {ready && all.data!.payment_methods.length === 0 && <p>Crie primeiro os métodos na página Pagamentos.</p>}
-      {ready && all.data!.payment_methods.map((m) => {
-        const c = current.data!.payment_methods.find((x) => x.payment_method_id === m.id);
-        return (
-          <fieldset key={m.id} className="flex flex-wrap items-center gap-x-6 border-b border-gray-100 pb-2">
-            <legend className="float-left mr-auto font-medium">{m.name}{!m.active && ' (inactivo)'}</legend>
-            <Check label="Recargas" name={m.id + ':in'} defaultChecked={c?.for_recharge} />
-            <Check label="Devoluções" name={m.id + ':out'} defaultChecked={c?.for_refund} />
-          </fieldset>
-        );
-      })}
+      {ready && <MethodChecks all={all.data!.payment_methods} chosen={current.data!.payment_methods} />}
     </FormModal>
   );
 }

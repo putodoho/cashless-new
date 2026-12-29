@@ -18,7 +18,7 @@ import (
 
 func (h *Handler) ListOrganizers(c *gin.Context) {
 	rows := []models.Organizer{}
-	err := h.DB.Order("name").Find(&rows).Error
+	err := h.DB.Preload("PaymentMethods").Order("name").Find(&rows).Error
 	send(c, 200, gin.H{"organizers": rows}, err)
 }
 
@@ -127,6 +127,14 @@ func (h *Handler) CreateEvent(c *gin.Context) {
 		if err := tx.Model(&models.Event{}).Where("id = ?", e.ID).Updates(in.fields()).Error; err != nil {
 			return err
 		}
+		// Com livre passe, o evento nasce aberto.
+		pass, err := hasPass(tx, c)
+		if err == nil && pass {
+			err = openWithPass(tx, c, e.ID)
+		}
+		if err != nil {
+			return err
+		}
 		return tx.First(&e, "id = ?", e.ID).Error
 	})
 	send(c, 201, e, err)
@@ -141,9 +149,15 @@ func (h *Handler) UpdateEvent(c *gin.Context) {
 		respondError(c, err)
 		return
 	}
-	update(h, c, "event.updated", in.fields(), func(_ *gorm.DB, e models.Event) error {
+	update(h, c, "event.updated", in.fields(), func(tx *gorm.DB, e models.Event) error {
 		if isOrganizer(c) && e.Status != models.EventDraft {
-			return bad(409, "invalid_state", "o evento já foi enviado; peça a alteração à Etickets")
+			pass, err := hasPass(tx, c)
+			if err != nil {
+				return err
+			}
+			if !pass || e.Status == models.EventClosed {
+				return bad(409, "invalid_state", "o evento já não pode ser alterado aqui; peça a alteração à Etickets")
+			}
 		}
 		if e.Status == models.EventClosed && in.CommissionBP != nil && *in.CommissionBP != e.CommissionBP {
 			return bad(409, "invalid_state", "a comissão não pode mudar depois do fecho")
@@ -215,6 +229,7 @@ func (h *Handler) ReturnEvent(c *gin.Context) {
 }
 
 // ActivateEvent aprova o evento. A comissão pode ser fixada no mesmo passo.
+// Um organizador com livre passe abre os seus, com as condições acordadas.
 func (h *Handler) ActivateEvent(c *gin.Context) {
 	var in struct {
 		CommissionBP *int64 `json:"commission_bp" binding:"omitempty,min=0,max=10000"`
@@ -222,9 +237,41 @@ func (h *Handler) ActivateEvent(c *gin.Context) {
 	if c.Request.ContentLength != 0 && !bind(c, &in) {
 		return
 	}
+	if isOrganizer(c) {
+		h.activateWithPass(c, in.CommissionBP != nil)
+		return
+	}
 	f := map[string]any{"review_note": ""}
 	set(f, "commission_bp", in.CommissionBP)
 	h.moveEvent(c, []string{models.EventDraft, models.EventSubmitted}, models.EventActive, f, nil)
+}
+
+func (h *Handler) activateWithPass(c *gin.Context, triesCommission bool) {
+	id, ok := paramID(c, "id")
+	if !ok {
+		return
+	}
+	var e models.Event
+	err := h.DB.Transaction(func(tx *gorm.DB) error {
+		if err := needPass(tx, c); err != nil {
+			return err
+		}
+		if triesCommission {
+			return bad(403, "forbidden", "a comissão é definida pela Etickets")
+		}
+		if err := own(c, tx, "organizer_id").Clauses(clause.Locking{Strength: "UPDATE"}).First(&e, "id = ?", id).Error; err != nil {
+			return err
+		}
+		if e.Status != models.EventDraft && e.Status != models.EventSubmitted {
+			return bad(409, "invalid_state", "o evento está no estado "+e.Status)
+		}
+		if err := openWithPass(tx, c, id); err != nil {
+			return err
+		}
+		e = models.Event{}
+		return tx.First(&e, "id = ?", id).Error
+	})
+	send(c, 200, e, err)
 }
 
 func (h *Handler) CloseEvent(c *gin.Context) {

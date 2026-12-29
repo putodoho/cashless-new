@@ -13,6 +13,13 @@ export function toCents(text: string): number {
   return Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0'));
 }
 
+/** "3,5" → 350 pontos base. */
+export function toPercent(text: string) {
+  const bp = toCents(text);
+  if (bp > 10000) throw new Error('A percentagem não pode passar de 100%.');
+  return bp;
+}
+
 /** 15050 → "150,50", para preencher campos. */
 export const fromCents = (cents: number) => `${Math.floor(cents / 100)},${String(cents % 100).padStart(2, '0')}`;
 

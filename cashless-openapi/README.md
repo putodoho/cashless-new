@@ -33,6 +33,16 @@ A base de dados tem de ser nova. O servidor recusa arrancar sobre a estrutura an
 Um utilizador com `organizer_id` nunca vê nem altera dados de outro organizador. Taxas, limites,
 comissão, métodos de pagamento, terminais e cartões são só da Etickets.
 
+## Livre passe
+
+A Etickets pode dar livre passe a um organizador (`PUT /organizers/:id/free-pass`), com a comissão, as taxas, o prazo
+e os métodos de pagamento acordados. A partir daí:
+- os eventos que ele cria ficam logo `active`, com essas condições; ele pode mudar-lhes o nome e as datas;
+- ele escolhe o bar dos terminais de venda que lhe foram entregues (`terminals.organizer_id`).
+
+Fechar eventos, terminais de recarga, códigos de activação e caixas continuam na Etickets. Retirar o passe não
+muda os eventos já abertos.
+
 ## Caixa dos operadores de recarga
 
 O operador abre a caixa com o troco inicial (`POST /pos/cash/open`). Sem caixa aberta não há recargas,

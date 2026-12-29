@@ -75,8 +75,6 @@ func (h *Handler) Login(c *gin.Context) {
 	send(c, 200, gin.H{"token": token, "user": users[0]}, err)
 }
 
-func (h *Handler) Me(c *gin.Context) { c.JSON(200, middleware.User(c)) }
-
 func (h *Handler) ChangePassword(c *gin.Context) {
 	var in struct {
 		Current string `json:"current_password" binding:"required"`

@@ -1,8 +1,12 @@
 export type Role = 'admin' | 'supervisor' | 'recharge_operator' | 'seller' | 'organizer' | 'organizer_viewer';
 
-export interface User { id: string; organizer_id: string | null; username: string; name: string; role: Role; active: boolean }
-export interface Organizer { id: string; name: string; active: boolean }
+export interface User { id: string; organizer_id: string | null; username: string; name: string; role: Role; active: boolean; free_pass?: boolean }
 export type FeeType = 'percent' | 'fixed';
+export interface Organizer {
+  id: string; name: string; active: boolean; free_pass: boolean; commission_bp: number; refund_window_hours: number;
+  fee_during_type: FeeType; fee_during_value: number; fee_after_type: FeeType; fee_after_value: number;
+  payment_methods: EventMethod[] | null;
+}
 export interface Event {
   id: string; organizer_id: string; name: string; starts_at: string; ends_at: string;
   status: 'draft' | 'submitted' | 'active' | 'closed'; closed_at: string | null;
@@ -15,7 +19,7 @@ export interface Event {
 export interface Product { id: string; organizer_id: string; name: string; description: string; category: string; image_url: string; price_cents: number; active: boolean }
 export interface Bar { id: string; organizer_id: string; event_id: string | null; name: string; active: boolean; terminals_wanted: number }
 export interface BarProduct { product_id: string; name: string; category: string; catalog_price_cents: number; bar_price_cents: number | null; price_cents: number; active: boolean }
-export interface Terminal { id: string; code: string; type: 'sales' | 'recharge'; bar_id: string | null; event_id: string | null; active: boolean; last_seen_at: string | null }
+export interface Terminal { id: string; code: string; type: 'sales' | 'recharge'; organizer_id: string | null; bar_id: string | null; event_id: string | null; active: boolean; last_seen_at: string | null }
 export interface Card { id: string; card_number: string; qr_code: string; nfc_uid: string | null; status: 'active' | 'blocked'; has_pin: boolean }
 export interface PaymentMethod { id: string; name: string; requires_reference: boolean; active: boolean; is_cash: boolean }
 export interface EventMethod { payment_method_id: string; for_recharge: boolean; for_refund: boolean }

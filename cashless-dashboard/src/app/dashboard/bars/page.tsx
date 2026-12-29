@@ -60,7 +60,7 @@ export default function BarsPage() {
             <option value="">Sem evento</option>
             {choices.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
           </Select>
-          <Field label="Terminais necessários" name="terminals_wanted" type="number" min={0} max={100} defaultValue={b?.terminals_wanted ?? 1} required hint="Os terminais são preparados pela Etickets." />
+          <Field label="Terminais necessários" name="terminals_wanted" type="number" min={0} max={100} defaultValue={b?.terminals_wanted ?? 1} required hint={me.free_pass ? 'Para a Etickets saber quantos lhe entregar.' : 'Os terminais são preparados pela Etickets.'} />
           {b && <Check label="Activo" name="active" defaultChecked={b.active} />}
         </FormModal>
       )}

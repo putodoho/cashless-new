@@ -21,7 +21,7 @@ func (h *Handler) ListTerminals(c *gin.Context) {
 	rows := []models.Terminal{}
 	q := h.DB.Order("code")
 	if isOrganizer(c) {
-		q = q.Where("bar_id IN (?)", own(c, h.DB.Model(&models.Bar{}).Select("id"), "organizer_id"))
+		q = own(c, q, "organizer_id").Where("type = ?", models.TerminalSales)
 	}
 	err := q.Find(&rows).Error
 	send(c, 200, gin.H{"terminals": rows}, err)
@@ -29,29 +29,80 @@ func (h *Handler) ListTerminals(c *gin.Context) {
 
 func (h *Handler) CreateTerminal(c *gin.Context) {
 	var in struct {
-		Code    string     `json:"code" binding:"required,max=30"`
-		Type    string     `json:"type" binding:"required,oneof=sales recharge"`
-		BarID   *uuid.UUID `json:"bar_id"`
-		EventID *uuid.UUID `json:"event_id"`
+		Code        string     `json:"code" binding:"required,max=30"`
+		Type        string     `json:"type" binding:"required,oneof=sales recharge"`
+		OrganizerID *uuid.UUID `json:"organizer_id"`
+		BarID       *uuid.UUID `json:"bar_id"`
+		EventID     *uuid.UUID `json:"event_id"`
 	}
 	if !bind(c, &in) {
 		return
 	}
-	t := models.Terminal{Code: strings.ToUpper(strings.TrimSpace(in.Code)), Type: in.Type, BarID: in.BarID, EventID: in.EventID, Active: true}
-	err := h.change(c, "terminal.created", func() string { return t.ID.String() }, in, func(tx *gorm.DB) error { return tx.Create(&t).Error })
+	t := models.Terminal{Code: strings.ToUpper(strings.TrimSpace(in.Code)), Type: in.Type, OrganizerID: in.OrganizerID, BarID: in.BarID, EventID: in.EventID, Active: true}
+	err := h.change(c, "terminal.created", func() string { return t.ID.String() }, in, func(tx *gorm.DB) error {
+		org, err := placeOwner(tx, in.BarID, in.EventID)
+		if err != nil {
+			return err
+		}
+		if org != nil {
+			t.OrganizerID = org
+		}
+		return tx.Create(&t).Error
+	})
 	send(c, 201, t, err)
 }
 
+// placeOwner devolve o organizador do bar ou do evento onde o terminal vai trabalhar.
+func placeOwner(tx *gorm.DB, bar, event *uuid.UUID) (*uuid.UUID, error) {
+	var table string
+	id := bar
+	switch {
+	case bar != nil:
+		table = "bars"
+	case event != nil:
+		table, id = "events", event
+	default:
+		return nil, nil
+	}
+	var orgs []uuid.UUID
+	if err := tx.Table(table).Where("id = ?", *id).Pluck("organizer_id", &orgs).Error; err != nil {
+		return nil, err
+	}
+	if len(orgs) == 0 {
+		return nil, bad(400, "invalid_relation", "bar ou evento inexistente")
+	}
+	return &orgs[0], nil
+}
+
+// UpdateTerminal muda o terminal de sítio. A Etickets entrega-o a um organizador
+// (organizer_id, sem bar) ou põe-no logo num bar ou evento. Um organizador com livre passe
+// só muda de bar os terminais de venda que lhe foram entregues.
 func (h *Handler) UpdateTerminal(c *gin.Context) {
 	var in struct {
-		BarID   *uuid.UUID `json:"bar_id"`
-		EventID *uuid.UUID `json:"event_id"`
-		Active  *bool      `json:"active"`
+		OrganizerID *uuid.UUID `json:"organizer_id"`
+		BarID       *uuid.UUID `json:"bar_id"`
+		EventID     *uuid.UUID `json:"event_id"`
+		RemoveBar   bool       `json:"remove_bar"`
+		Active      *bool      `json:"active"`
+	}
+	if err := needPass(h.DB, c); err != nil {
+		respondError(c, err)
+		return
 	}
 	if !bind(c, &in) {
 		return
 	}
+	if isOrganizer(c) && (in.OrganizerID != nil || in.EventID != nil || in.Active != nil) {
+		respondError(c, bad(403, "forbidden", "só pode escolher o bar do terminal"))
+		return
+	}
 	f := map[string]any{}
+	if in.OrganizerID != nil {
+		f["organizer_id"], f["bar_id"], f["event_id"] = *in.OrganizerID, nil, nil
+	}
+	if in.RemoveBar {
+		f["bar_id"] = nil
+	}
 	set(f, "bar_id", in.BarID)
 	set(f, "event_id", in.EventID)
 	set(f, "active", in.Active)
@@ -60,11 +111,32 @@ func (h *Handler) UpdateTerminal(c *gin.Context) {
 		f["key_hash"], f["activation_hash"], f["activation_expires_at"] = nil, nil, nil
 	}
 	update(h, c, "terminal.updated", f, func(tx *gorm.DB, t models.Terminal) error {
-		if in.EventID == nil || (t.EventID != nil && *t.EventID == *in.EventID) {
+		if err := needPass(tx, c); err != nil {
+			return err
+		}
+		if isOrganizer(c) {
+			if t.Type != models.TerminalSales {
+				return gorm.ErrRecordNotFound
+			}
+			if in.BarID != nil { // só bares seus
+				if err := own(c, tx, "organizer_id").First(&models.Bar{}, "id = ?", *in.BarID).Error; err != nil {
+					return err
+				}
+			}
+		}
+		org, err := placeOwner(tx, in.BarID, in.EventID)
+		if err != nil {
+			return err
+		}
+		if org != nil {
+			f["organizer_id"] = *org
+		}
+		next, moving := f["event_id"]
+		if !moving || (t.EventID == nil && next == nil) || (t.EventID != nil && next == *t.EventID) {
 			return nil
 		}
 		var open int64
-		err := tx.Model(&models.CashSession{}).Where("terminal_id = ? AND closed_at IS NULL", t.ID).Count(&open).Error
+		err = tx.Model(&models.CashSession{}).Where("terminal_id = ? AND closed_at IS NULL", t.ID).Count(&open).Error
 		if err == nil && open > 0 {
 			err = bad(409, "cash_open", "este terminal tem a caixa aberta; feche-a antes de o mudar de evento")
 		}
