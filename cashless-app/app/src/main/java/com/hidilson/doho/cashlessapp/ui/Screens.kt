@@ -76,7 +76,7 @@ fun App(m: AppModel, nfcProblem: String?) = when (val s = m.screen) {
 @Composable
 private fun Activate(m: AppModel) {
     var code by remember { mutableStateOf("") }
-    Page("Activar este terminal", Blue, null, error = m.error, bottom = { Big("Activar", { m.activate(code) }, enabled = code.length >= 6, busy = m.busy) }) {
+    Page("Activar este terminal", Blue, if (m.canGoBack) m::back else null, error = m.error, bottom = { Big("Activar", { m.activate(code) }, enabled = code.length >= 6, busy = m.busy) }) {
         T("Escreva o código que aparece no painel, em Terminais. Só é preciso fazer isto uma vez.")
         Input("Código de activação", code, { code = it.uppercase().filter(Char::isLetterOrDigit).take(12) }, caps = true)
     }
@@ -89,6 +89,8 @@ private fun Login(m: AppModel) {
     Page("Entrar", Blue, null, error = m.error, bottom = { Big("Entrar", { m.login(user, pass) }, enabled = user.isNotBlank() && pass.isNotEmpty(), busy = m.busy) }) {
         Input("Utilizador", user, { user = it }, last = false)
         Input("Password", pass, { pass = it }, password = true)
+        Spacer(Modifier.height(8.dp))
+        Big("Mudar de terminal", m::changeTerminal, filled = false, enabled = !m.busy)
     }
 }
 

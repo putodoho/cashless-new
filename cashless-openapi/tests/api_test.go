@@ -453,8 +453,6 @@ func TestOrganizerSeesOnlyOwnData(t *testing.T) {
 	if n := must(t, 200, "GET", "/transactions?event_id="+a.event+"&type=purchase", admin, "", nil)["total"].(float64); n != 1 {
 		t.Fatalf("admin viu %v", n)
 	}
-	must(t, 403, "POST", "/products", tok, "", M{})
-	must(t, 403, "GET", "/users", tok, "", nil)
 	r := a.reconciles(t)
 	for _, g := range []string{"by_bar", "by_seller", "by_terminal", "by_product"} {
 		rows := r[g].([]any)

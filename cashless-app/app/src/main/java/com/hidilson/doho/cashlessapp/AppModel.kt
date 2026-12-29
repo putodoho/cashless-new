@@ -140,7 +140,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         val p = store.pending
                         if (p != null) reset(Screen.Unconfirmed(p.label)) else { clearCard(); reset(Screen.Home) }
                     } catch (e: ApiException) {
-                        if (e.status != 401) reset(Screen.Offline(e.message ?: "Erro"))
+                        when (e.status) {
+                            401 -> {}
+                            // Utilizador errado para este terminal: volta à entrada com a explicação.
+                            403 -> { store.token = null; reset(Screen.Login) }
+                            else -> reset(Screen.Offline(e.message ?: "Erro"))
+                        }
                         fail(e)
                     } catch (_: IOException) {
                         reset(Screen.Offline("Sem ligação ao servidor. Verifique a internet."))
@@ -153,6 +158,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun activate(code: String) = work {
         store.terminalKey = api.post<ActivateResult>("/terminals/activate", mapOf("activation_code" to code.trim())).key
         start()
+    }
+
+    /** A chave actual só é substituída quando o código novo for aceite. */
+    fun changeTerminal() {
+        val p = store.pending
+        if (p != null) fail("Entre primeiro neste terminal para confirmar: ${p.label}.") else go(Screen.Activate)
     }
 
     fun login(username: String, password: String) = work {
@@ -255,7 +266,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
      * [onRefused] devolve true se já tratou a recusa.
      */
     private fun send(path: String, body: Map<String, Any?>, label: String, onRefused: suspend (ApiException) -> Boolean = { false }) = work {
-        store.pending = Pending(key, label)
+        store.pending = Pending(key, label, session?.terminal?.id)
         var unsure = false
         for (wait in listOf(0L, 1000L, 3000L)) {
             delay(wait)
@@ -283,6 +294,12 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Pergunta ao servidor se a operação foi feita. Não a repete. */
     fun checkPending() = work {
         val p = store.pending ?: return@work home()
+        // O servidor só conhece as operações deste terminal: noutro diria, sem razão, que não foi feita.
+        if (p.terminalId != null && p.terminalId != session?.terminal?.id) {
+            store.pending = null
+            home()
+            return@work fail("${p.label} foi pedida noutro terminal. Confirme no painel se foi feita.")
+        }
         val t = api.get<OperationResult>("/pos/operations/${p.key}").transaction
         store.pending = null
         if (t != null) return@work done(t)

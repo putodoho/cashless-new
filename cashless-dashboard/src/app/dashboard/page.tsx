@@ -1,17 +1,20 @@
 'use client';
 
 import { Button, ErrorBox, PageHeader, Select, Table } from '@/components/ui';
+import { useUser } from '@/components/shell';
 import { useApi } from '@/lib/api';
-import { date, EVENT_STATUS, money } from '@/lib/format';
+import { date, EVENT_STATUS, money, percent } from '@/lib/format';
 import type { Event, Group, Report } from '@/lib/types';
 import { CheckCircle2, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 export default function SummaryPage() {
+  const mine = !!useUser().organizer_id;
   const events = useApi<{ events: Event[] }>('/events');
   const [picked, setPicked] = useState('');
+  const [now] = useState(() => Date.now());
   const list = events.data?.events;
-  const id = picked || (list?.find((e) => e.status === 'active') ?? list?.[0])?.id;
+  const id = picked || (list?.find((e) => e.status === 'active' && Date.parse(e.starts_at) <= now) ?? list?.find((e) => e.status === 'active') ?? list?.[0])?.id;
   const report = useApi<Report>(id ? `/events/${id}/report` : null);
   const { reload } = report;
   const live = report.data?.event.status === 'active';
@@ -51,11 +54,20 @@ export default function SummaryPage() {
           ) : (
             <ErrorBox>As contas não batem certo: diferença de {money(s.difference_cents)}, {s.wallets_with_difference} carteiras afectadas. Investigue antes de fechar o evento.</ErrorBox>
           )}
+          <section className="rounded-xl border border-gray-200 bg-white p-5">
+            <h2 className="mb-3 text-lg font-semibold">Acerto com {mine ? 'a Etickets' : 'o organizador'}</h2>
+            <dl className="max-w-md space-y-2 text-sm">
+              <Line label="Vendas, sem cancelamentos" value={money(s.sales_cents)} />
+              <Line label={`Comissão da Etickets (${percent(report.data.event.commission_bp)})`} value={`− ${money(s.commission_cents)}`} />
+              <div className="border-t border-gray-200 pt-2 text-base font-bold"><Line label={mine ? 'A receber' : 'A pagar ao organizador'} value={money(s.organizer_cents)} /></div>
+            </dl>
+            {report.data.event.status !== 'closed' && <p className="mt-3 text-xs text-gray-600">Valor provisório: só é definitivo depois do fecho do evento.</p>}
+          </section>
           <div className="grid gap-8 xl:grid-cols-2">
-            <Ranking title="Vendas por bar" unit="vendas" rows={report.data.by_bar} />
-            <Ranking title="Produtos mais vendidos" unit="unidades" rows={report.data.by_product} />
-            <Ranking title="Vendas por vendedor" unit="vendas" rows={report.data.by_seller} />
-            <Ranking title="Vendas por terminal" unit="vendas" rows={report.data.by_terminal} />
+            <Ranking title="Vendas por bar" unit={['venda', 'vendas']} rows={report.data.by_bar} />
+            <Ranking title="Produtos mais vendidos" unit={['unidade', 'unidades']} rows={report.data.by_product} />
+            <Ranking title="Vendas por vendedor" unit={['venda', 'vendas']} rows={report.data.by_seller} />
+            <Ranking title="Vendas por terminal" unit={['venda', 'vendas']} rows={report.data.by_terminal} />
           </div>
           <section>
             <h2 className="mb-3 text-lg font-semibold">Dinheiro por método de pagamento</h2>
@@ -72,6 +84,10 @@ export default function SummaryPage() {
   );
 }
 
+const Line = ({ label, value }: { label: string; value: string }) => (
+  <div className="flex justify-between gap-4"><dt>{label}</dt><dd className="tabular-nums">{value}</dd></div>
+);
+
 const Stat = ({ label, value, note }: { label: string; value: number; note?: string }) => (
   <div className="rounded-xl border border-gray-200 bg-white p-5">
     <p className="text-sm text-gray-600">{label}</p>
@@ -80,8 +96,9 @@ const Stat = ({ label, value, note }: { label: string; value: number; note?: str
   </div>
 );
 
-function Ranking({ title, unit, rows }: { title: string; unit: string; rows: Group[] }) {
+function Ranking({ title, unit, rows }: { title: string; unit: [string, string]; rows: Group[] }) {
   const [all, setAll] = useState(false);
+  const count = (n: number) => `${n} ${unit[n === 1 ? 0 : 1]}`;
   const max = Math.max(...rows.map((r) => r.amount_cents), 1);
   return (
     <section className="rounded-xl border border-gray-200 bg-white p-5">
@@ -89,9 +106,9 @@ function Ranking({ title, unit, rows }: { title: string; unit: string; rows: Gro
       {rows.length === 0 && <p className="text-sm text-gray-600">Sem vendas neste evento.</p>}
       <ul className="space-y-3">
         {rows.slice(0, all ? undefined : 8).map((r) => (
-          <li key={r.id} title={`${r.name}: ${r.count} ${unit}, ${money(r.amount_cents)}`}>
+          <li key={r.id} title={`${r.name}: ${count(r.count)}, ${money(r.amount_cents)}`}>
             <div className="flex justify-between gap-4 text-sm">
-              <span className="min-w-0 truncate">{r.name} <span className="text-gray-600">· {r.count} {unit}</span></span>
+              <span className="min-w-0 truncate">{r.name} <span className="text-gray-600">· {count(r.count)}</span></span>
               <span className="shrink-0 font-medium tabular-nums">{money(r.amount_cents)}</span>
             </div>
             <div className="mt-1 h-2 rounded-r bg-blue-600" style={{ width: `${Math.max((r.amount_cents / max) * 100, 0.5)}%` }} />

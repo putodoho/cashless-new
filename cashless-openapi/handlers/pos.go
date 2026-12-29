@@ -19,7 +19,11 @@ import (
 
 func (h *Handler) ListTerminals(c *gin.Context) {
 	rows := []models.Terminal{}
-	err := h.DB.Order("code").Find(&rows).Error
+	q := h.DB.Order("code")
+	if isOrganizer(c) {
+		q = q.Where("bar_id IN (?)", own(c, h.DB.Model(&models.Bar{}).Select("id"), "organizer_id"))
+	}
+	err := q.Find(&rows).Error
 	send(c, 200, gin.H{"terminals": rows}, err)
 }
 
@@ -286,16 +290,19 @@ func (h *Handler) checkOperator(a services.Actor) error {
 		if a.User.Role == models.RoleRecharge || a.User.Role == models.RoleSuper {
 			return nil
 		}
-		return bad(403, "forbidden", "sem permissão neste terminal")
+		return bad(403, "forbidden", "este terminal ("+a.Terminal.Code+") é de recargas; entre com um operador de recargas")
+	}
+	if a.User.Role != models.RoleSeller {
+		return bad(403, "forbidden", "este terminal ("+a.Terminal.Code+") é de vendas; entre com um vendedor")
 	}
 	var n int64
-	if a.User.Role == models.RoleSeller && a.Terminal.BarID != nil {
+	if a.Terminal.BarID != nil {
 		if err := h.DB.Table("bar_users").Where("bar_id = ? AND user_id = ?", *a.Terminal.BarID, a.User.ID).Count(&n).Error; err != nil {
 			return err
 		}
 	}
 	if n == 0 {
-		return bad(403, "not_assigned", "não está associado a este bar")
+		return bad(403, "not_assigned", "o seu utilizador não está associado ao bar deste terminal; fale com o supervisor")
 	}
 	return nil
 }

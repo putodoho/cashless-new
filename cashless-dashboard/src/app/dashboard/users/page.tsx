@@ -10,9 +10,13 @@ import { useState } from 'react';
 
 export default function UsersPage() {
   const me = useUser();
+  const admin = me.role === 'admin';
+  // O organizador só gere a sua equipa; os operadores e supervisores são da Etickets.
+  const roles = Object.entries(ROLES).filter(([k]) => admin || k === 'seller' || k === 'organizer_viewer');
+  const canEdit = (r: User) => admin || r.role === 'seller' || r.role === 'organizer_viewer';
   const [filter, setFilter] = useState('');
   const load = useApi<{ users: User[] }>(`/users${filter && `?role=${filter}`}`);
-  const orgs = useApi<{ organizers: Organizer[] }>('/organizers');
+  const orgs = useApi<{ organizers: Organizer[] }>(admin ? '/organizers' : null);
   const [form, setForm] = useState<User | 'new'>();
   const [role, setRole] = useState<Role>('seller');
   const u = form === 'new' ? undefined : form;
@@ -20,34 +24,34 @@ export default function UsersPage() {
 
   return (
     <>
-      <PageHeader title="Utilizadores"><Button onClick={() => { setRole('seller'); setForm('new'); }}><Plus className="h-4 w-4" />Novo utilizador</Button></PageHeader>
+      <PageHeader title="Utilizadores" text={admin ? undefined : 'A sua equipa. Depois de criar um vendedor, associe-o a um bar.'}><Button onClick={() => { setRole('seller'); setForm('new'); }}><Plus className="h-4 w-4" />Novo utilizador</Button></PageHeader>
       <div className="mb-4 max-w-xs"><Select label="Perfil" value={filter} onChange={(e) => setFilter(e.target.value)}>
         <option value="">Todos</option>
-        {Object.entries(ROLES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        {roles.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
       </Select></div>
       <Table rows={load.data?.users} load={load} id={(r) => r.id} empty="Nenhum utilizador com este perfil." cols={[
         { head: 'Utilizador', cell: (r) => <span className="font-medium">{r.username}</span> },
         { head: 'Nome', cell: (r) => r.name || '—' },
-        { head: 'Perfil', cell: (r) => ROLES[r.role] + (r.organizer_id ? ` · ${orgs.data?.organizers.find((o) => o.id === r.organizer_id)?.name ?? ''}` : '') },
+        { head: 'Perfil', cell: (r) => ROLES[r.role] + (admin && r.organizer_id ? ` · ${orgs.data?.organizers.find((o) => o.id === r.organizer_id)?.name ?? ''}` : '') },
         { head: 'Estado', cell: (r) => <ActiveBadge active={r.active} /> },
-        { head: '', cell: (r) => <LinkButton onClick={() => setForm(r)}>Editar</LinkButton> },
+        { head: '', cell: (r) => canEdit(r) && <LinkButton onClick={() => setForm(r)}>Editar</LinkButton> },
       ]} />
       {form && (
         <FormModal title={u ? `Editar ${u.username}` : 'Novo utilizador'} onClose={() => setForm(undefined)} onSubmit={async (f) => {
           const v = (k: string) => String(f.get(k) ?? '').trim();
           const secrets = { ...(f.get('password') ? { password: f.get('password') } : {}), ...(v('pin') ? { pin: v('pin') } : {}) };
           await (u ? api('PATCH', `/users/${u.id}`, { name: v('name'), ...(u.id === me.id ? {} : { active: f.has('active') }), ...secrets })
-            : api('POST', '/users', { username: v('username'), name: v('name'), role, ...(role === 'organizer' ? { organizer_id: v('organizer_id') } : {}), ...secrets }));
+            : api('POST', '/users', { username: v('username'), name: v('name'), role, ...(admin && v('organizer_id') ? { organizer_id: v('organizer_id') } : {}), ...secrets }));
           load.reload();
         }}>
           {!u && (
             <>
               <Select label="Perfil" value={role} onChange={(e) => setRole(e.target.value as Role)}>
-                {Object.entries(ROLES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                {roles.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </Select>
-              {role === 'organizer' && (
-                <Select label="Organizador" name="organizer_id" required defaultValue="">
-                  <option value="" disabled>Escolha</option>
+              {admin && (role === 'seller' || role === 'organizer' || role === 'organizer_viewer') && (
+                <Select key={role} label="Organizador" name="organizer_id" required={role !== 'seller'} defaultValue="">
+                  <option value="" disabled={role !== 'seller'}>{role === 'seller' ? 'Nenhum: vendedor da Etickets' : 'Escolha'}</option>
                   {orgs.data?.organizers.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
                 </Select>
               )}

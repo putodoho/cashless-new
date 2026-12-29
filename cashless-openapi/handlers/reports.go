@@ -75,6 +75,8 @@ type summary struct {
 	ExpiredCents         int64      `json:"expired_cents"`
 	DifferenceCents      int64      `json:"difference_cents"`
 	WalletsWithDiffCount int64      `json:"wallets_with_difference"`
+	CommissionCents      int64      `json:"commission_cents"`
+	OrganizerCents       int64      `json:"organizer_cents"`
 	RefundDeadline       *time.Time `json:"refund_deadline"`
 }
 
@@ -161,6 +163,9 @@ func (h *Handler) EventReport(c *gin.Context) {
 	}
 	// Tudo o que entrou tem de estar em vendas, devoluções, taxas ou carteiras.
 	s.DifferenceCents = s.RechargesCents - s.SalesCents - s.RefundPaidCents - s.RefundFeesCents - s.WalletsCents
+	// Comissão sobre as vendas líquidas de cancelamentos, arredondada ao centavo.
+	s.CommissionCents = (s.SalesCents*e.CommissionBP + 5000) / 10000
+	s.OrganizerCents = s.SalesCents - s.CommissionCents
 	s.RefundDeadline = e.RefundDeadline()
 	if s.RefundDeadline != nil && time.Now().After(*s.RefundDeadline) {
 		s.ExpiredCents = s.WalletsCents

@@ -11,11 +11,13 @@ const (
 	RoleSuper     = "supervisor"
 	RoleRecharge  = "recharge_operator"
 	RoleSeller    = "seller"
-	RoleOrganizer = "organizer"
+	RoleOrganizer = "organizer"        // gere os dados do seu organizador
+	RoleViewer    = "organizer_viewer" // só consulta
 
-	EventDraft  = "draft"
-	EventActive = "active"
-	EventClosed = "closed"
+	EventDraft     = "draft"
+	EventSubmitted = "submitted"
+	EventActive    = "active"
+	EventClosed    = "closed"
 
 	TerminalSales    = "sales"
 	TerminalRecharge = "recharge"
@@ -66,6 +68,8 @@ type Event struct {
 	NoPinDailyLimitCents  int64      `json:"no_pin_daily_limit_cents"`
 	CancelApprovalCents   int64      `json:"cancel_approval_cents"`
 	CancelApprovalMinutes int        `json:"cancel_approval_minutes"`
+	CommissionBP          int64      `json:"commission_bp" gorm:"column:commission_bp"`
+	ReviewNote            string     `json:"review_note"`
 	CreatedAt             time.Time  `json:"created_at"`
 }
 
@@ -96,7 +100,9 @@ type Bar struct {
 	EventID     *uuid.UUID `json:"event_id"`
 	Name        string     `json:"name"`
 	Active      bool       `json:"active"`
-	CreatedAt   time.Time  `json:"created_at"`
+	// Pedido do organizador; quem cria e activa terminais é a Etickets.
+	TerminalsWanted int       `json:"terminals_wanted"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 // BarMenuItem é um produto com o preço efectivo num bar.

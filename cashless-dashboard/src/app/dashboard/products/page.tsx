@@ -1,6 +1,6 @@
 'use client';
 
-import { useUser } from '@/components/shell';
+import { canManage, useUser } from '@/components/shell';
 import { ActiveBadge, Button, Check, Field, FormModal, LinkButton, MoneyField, PageHeader, Select, Table } from '@/components/ui';
 import { api, useApi } from '@/lib/api';
 import { fromCents, money, toCents } from '@/lib/format';
@@ -9,7 +9,9 @@ import { Plus } from 'lucide-react';
 import { useState } from 'react';
 
 export default function ProductsPage() {
-  const admin = useUser().role === 'admin';
+  const me = useUser();
+  const admin = me.role === 'admin';
+  const manage = canManage(me);
   const load = useApi<{ products: Product[] }>('/products');
   const orgs = useApi<{ organizers: Organizer[] }>(admin ? '/organizers' : null);
   const [org, setOrg] = useState('');
@@ -23,7 +25,7 @@ export default function ProductsPage() {
   return (
     <>
       <PageHeader title="Produtos" text="Catálogo base. O preço pode ser diferente em cada bar.">
-        {admin && <Button onClick={() => setForm('new')}><Plus className="h-4 w-4" />Novo produto</Button>}
+        {manage && <Button onClick={() => setForm('new')}><Plus className="h-4 w-4" />Novo produto</Button>}
       </PageHeader>
       <div className="mb-4 grid max-w-2xl gap-3 sm:grid-cols-2">
         <Field label="Procurar" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Nome ou categoria" />
@@ -38,15 +40,15 @@ export default function ProductsPage() {
         ...(admin ? [{ head: 'Organizador', cell: (r: Product) => orgs.data?.organizers.find((o) => o.id === r.organizer_id)?.name ?? '—' }] : []),
         { head: 'Preço base', right: true, cell: (r) => money(r.price_cents) },
         { head: 'Estado', cell: (r) => <ActiveBadge active={r.active} /> },
-        ...(admin ? [{ head: '', cell: (r: Product) => <LinkButton onClick={() => setForm(r)}>Editar</LinkButton> }] : []),
+        ...(manage ? [{ head: '', cell: (r: Product) => <LinkButton onClick={() => setForm(r)}>Editar</LinkButton> }] : []),
       ]} />
       {form && (
         <FormModal title={p ? `Editar ${p.name}` : 'Novo produto'} onClose={() => setForm(undefined)} onSubmit={async (f) => {
           const body = { name: String(f.get('name')).trim(), category: String(f.get('category')).trim(), description: String(f.get('description')), price_cents: toCents(String(f.get('price'))) };
-          await (p ? api('PATCH', `/products/${p.id}`, { ...body, active: f.has('active') }) : api('POST', '/products', { ...body, organizer_id: f.get('organizer_id') }));
+          await (p ? api('PATCH', `/products/${p.id}`, { ...body, active: f.has('active') }) : api('POST', '/products', { ...body, ...(admin ? { organizer_id: f.get('organizer_id') } : {}) }));
           load.reload();
         }}>
-          {!p && (
+          {!p && admin && (
             <Select label="Organizador" name="organizer_id" required defaultValue={org}>
               <option value="" disabled>Escolha</option>
               {orgs.data?.organizers.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}

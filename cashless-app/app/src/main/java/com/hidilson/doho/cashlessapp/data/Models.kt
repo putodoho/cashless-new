@@ -85,4 +85,4 @@ import com.google.gson.annotations.SerializedName
 )
 
 /** Operação enviada cuja resposta ainda não chegou. */
-@Keep data class Pending(val key: String, val label: String)
+@Keep data class Pending(val key: String, val label: String, val terminalId: String? = null)

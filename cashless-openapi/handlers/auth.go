@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"strings"
 
 	"cashless-system/config"
@@ -108,7 +109,7 @@ func (h *Handler) ChangePassword(c *gin.Context) {
 
 func (h *Handler) ListUsers(c *gin.Context) {
 	users := []models.User{}
-	q := h.DB.Order("username")
+	q := own(c, h.DB.Order("username"), "organizer_id")
 	if r := c.Query("role"); r != "" {
 		q = q.Where("role = ?", r)
 	}
@@ -116,20 +117,33 @@ func (h *Handler) ListUsers(c *gin.Context) {
 	send(c, 200, gin.H{"users": users}, err)
 }
 
+// managedByOrganizer diz que perfis um organizador pode criar e alterar.
+func managedByOrganizer(role string) bool {
+	return role == models.RoleSeller || role == models.RoleViewer
+}
+
 func (h *Handler) CreateUser(c *gin.Context) {
 	var in struct {
 		Username    string     `json:"username" binding:"required,min=3,max=50"`
 		Name        string     `json:"name" binding:"max=100"`
 		Password    string     `json:"password" binding:"required"`
-		Role        string     `json:"role" binding:"required,oneof=admin supervisor recharge_operator seller organizer"`
+		Role        string     `json:"role" binding:"required,oneof=admin supervisor recharge_operator seller organizer organizer_viewer"`
 		OrganizerID *uuid.UUID `json:"organizer_id"`
 		PIN         string     `json:"pin"`
 	}
 	if !bind(c, &in) {
 		return
 	}
-	if (in.Role == models.RoleOrganizer) != (in.OrganizerID != nil) {
-		respondError(c, bad(400, "organizer_required", "organizer_id é obrigatório para organizadores e não se aplica aos outros perfis"))
+	if org := middleware.User(c).OrganizerID; org != nil {
+		if !managedByOrganizer(in.Role) || in.PIN != "" {
+			respondError(c, bad(403, "forbidden", "só pode criar vendedores e utilizadores de consulta"))
+			return
+		}
+		in.OrganizerID = org
+	}
+	needs := in.Role == models.RoleOrganizer || in.Role == models.RoleViewer
+	if in.Role != models.RoleSeller && needs != (in.OrganizerID != nil) {
+		respondError(c, bad(400, "organizer_required", "organizer_id é obrigatório para organizadores e não se aplica aos perfis da Etickets"))
 		return
 	}
 	hash, err := hashPassword(in.Password)
@@ -149,6 +163,9 @@ func (h *Handler) CreateUser(c *gin.Context) {
 	}
 	err = h.change(c, "user.created", func() string { return u.ID.String() },
 		gin.H{"username": u.Username, "role": u.Role}, func(tx *gorm.DB) error { return tx.Create(&u).Error })
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		err = bad(409, "username_taken", "esse nome de utilizador já existe; escolha outro")
+	}
 	send(c, 201, u, err)
 }
 
@@ -197,9 +214,16 @@ func (h *Handler) UpdateUser(c *gin.Context) {
 	var u models.User
 	// Só os nomes dos campos vão para a auditoria, nunca os hashes.
 	err := h.change(c, "user.updated", id.String, gin.H{"fields": changed}, func(tx *gorm.DB) error {
+		if err := own(c, tx, "organizer_id").First(&u, "id = ?", id).Error; err != nil {
+			return err
+		}
+		if isOrganizer(c) && (!managedByOrganizer(u.Role) || in.PIN != nil) {
+			return bad(403, "forbidden", "só pode alterar vendedores e utilizadores de consulta")
+		}
 		if err := tx.Model(&models.User{}).Where("id = ?", id).Updates(f).Error; err != nil {
 			return err
 		}
+		u = models.User{}
 		return tx.First(&u, "id = ?", id).Error
 	})
 	send(c, 200, u, err)

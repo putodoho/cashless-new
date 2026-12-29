@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"slices"
 	"time"
 
 	"cashless-system/middleware"
@@ -49,6 +50,7 @@ type eventInput struct {
 	NoPinDailyLimitCents  *int64     `json:"no_pin_daily_limit_cents" binding:"omitempty,min=0"`
 	CancelApprovalCents   *int64     `json:"cancel_approval_cents" binding:"omitempty,min=0"`
 	CancelApprovalMinutes *int       `json:"cancel_approval_minutes" binding:"omitempty,min=0"`
+	CommissionBP          *int64     `json:"commission_bp" binding:"omitempty,min=0,max=10000"`
 }
 
 func (in eventInput) fields() map[string]any {
@@ -66,7 +68,21 @@ func (in eventInput) fields() map[string]any {
 	set(f, "no_pin_daily_limit_cents", in.NoPinDailyLimitCents)
 	set(f, "cancel_approval_cents", in.CancelApprovalCents)
 	set(f, "cancel_approval_minutes", in.CancelApprovalMinutes)
+	set(f, "commission_bp", in.CommissionBP)
 	return f
+}
+
+// allowed impede um organizador de mexer em taxas, limites e comissão.
+func (in eventInput) allowed(c *gin.Context) error {
+	if !isOrganizer(c) {
+		return nil
+	}
+	for k := range in.fields() {
+		if k != "name" && k != "starts_at" && k != "ends_at" {
+			return bad(403, "forbidden", "taxas, limites e comissão são definidos pela Etickets")
+		}
+	}
+	return nil
 }
 
 func (h *Handler) ListEvents(c *gin.Context) {
@@ -80,10 +96,18 @@ func (h *Handler) ListEvents(c *gin.Context) {
 
 func (h *Handler) CreateEvent(c *gin.Context) {
 	var in struct {
-		OrganizerID uuid.UUID `json:"organizer_id" binding:"required"`
+		OrganizerID *uuid.UUID `json:"organizer_id"`
 		eventInput
 	}
 	if !bind(c, &in) {
+		return
+	}
+	org, err := ownerOf(c, in.OrganizerID)
+	if err == nil {
+		err = in.allowed(c)
+	}
+	if err != nil {
+		respondError(c, err)
 		return
 	}
 	if in.Name == nil || in.StartsAt == nil || in.EndsAt == nil {
@@ -91,12 +115,12 @@ func (h *Handler) CreateEvent(c *gin.Context) {
 		return
 	}
 	// Valores iniciais prudentes; todos configuráveis.
-	e := models.Event{OrganizerID: in.OrganizerID, Name: *in.Name, StartsAt: *in.StartsAt, EndsAt: *in.EndsAt,
+	e := models.Event{OrganizerID: org, Name: *in.Name, StartsAt: *in.StartsAt, EndsAt: *in.EndsAt,
 		Status: models.EventDraft, MaxRechargeCents: 1000000, RefundWindowHours: 12,
 		FeeDuringType: "percent", FeeAfterType: "percent",
 		PinThresholdCents: 50000, NoPinDailyLimitCents: 100000,
 		CancelApprovalCents: 100000, CancelApprovalMinutes: 15}
-	err := h.change(c, "event.created", func() string { return e.ID.String() }, in.fields(), func(tx *gorm.DB) error {
+	err = h.change(c, "event.created", func() string { return e.ID.String() }, in.fields(), func(tx *gorm.DB) error {
 		if err := tx.Create(&e).Error; err != nil {
 			return err
 		}
@@ -110,13 +134,27 @@ func (h *Handler) CreateEvent(c *gin.Context) {
 
 func (h *Handler) UpdateEvent(c *gin.Context) {
 	var in eventInput
-	if bind(c, &in) {
-		update[models.Event](h, c, "event.updated", in.fields())
+	if !bind(c, &in) {
+		return
 	}
+	if err := in.allowed(c); err != nil {
+		respondError(c, err)
+		return
+	}
+	update(h, c, "event.updated", in.fields(), func(_ *gorm.DB, e models.Event) error {
+		if isOrganizer(c) && e.Status != models.EventDraft {
+			return bad(409, "invalid_state", "o evento já foi enviado; peça a alteração à Etickets")
+		}
+		if e.Status == models.EventClosed && in.CommissionBP != nil && *in.CommissionBP != e.CommissionBP {
+			return bad(409, "invalid_state", "a comissão não pode mudar depois do fecho")
+		}
+		return nil
+	})
 }
 
-// moveEvent muda o estado: draft → active → closed. Não há caminho de volta.
-func (h *Handler) moveEvent(c *gin.Context, from, to string, extra map[string]any) {
+// moveEvent muda o estado: draft → submitted → active → closed. A Etickets pode devolver
+// um evento enviado ao rascunho e activar directamente um rascunho seu.
+func (h *Handler) moveEvent(c *gin.Context, from []string, to string, extra map[string]any, check func(tx *gorm.DB, e models.Event) error) {
 	id, ok := paramID(c, "id")
 	if !ok {
 		return
@@ -126,28 +164,71 @@ func (h *Handler) moveEvent(c *gin.Context, from, to string, extra map[string]an
 		f[k] = v
 	}
 	var e models.Event
-	err := h.change(c, "event."+to, id.String, gin.H{}, func(tx *gorm.DB) error {
-		r := tx.Model(&models.Event{}).Where("id = ? AND status = ?", id, from).Updates(f)
-		if r.Error != nil {
-			return r.Error
+	details := gin.H{}
+	for _, k := range []string{"review_note", "commission_bp"} {
+		if v, ok := extra[k]; ok && v != "" {
+			details[k] = v
 		}
-		if err := tx.First(&e, "id = ?", id).Error; err != nil {
+	}
+	err := h.change(c, "event."+to, id.String, details, func(tx *gorm.DB) error {
+		if err := own(c, tx, "organizer_id").Clauses(clause.Locking{Strength: "UPDATE"}).First(&e, "id = ?", id).Error; err != nil {
 			return err
 		}
-		if r.RowsAffected == 0 {
+		if !slices.Contains(from, e.Status) {
 			return bad(409, "invalid_state", "o evento está no estado "+e.Status)
 		}
-		return nil
+		if check != nil {
+			if err := check(tx, e); err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(&models.Event{}).Where("id = ?", id).Updates(f).Error; err != nil {
+			return err
+		}
+		e = models.Event{}
+		return tx.First(&e, "id = ?", id).Error
 	})
 	send(c, 200, e, err)
 }
 
+// SubmitEvent envia o evento à Etickets para aprovação.
+func (h *Handler) SubmitEvent(c *gin.Context) {
+	h.moveEvent(c, []string{models.EventDraft}, models.EventSubmitted, map[string]any{"review_note": ""}, func(tx *gorm.DB, e models.Event) error {
+		var n int64
+		err := tx.Raw(`SELECT COUNT(*) FROM bars b JOIN bar_products bp ON bp.bar_id = b.id AND bp.active
+			JOIN products p ON p.id = bp.product_id AND p.active WHERE b.event_id = ? AND b.active`, e.ID).Scan(&n).Error
+		if err == nil && n == 0 {
+			err = bad(409, "event_incomplete", "antes de enviar, associe ao evento pelo menos um bar com produtos à venda")
+		}
+		return err
+	})
+}
+
+// ReturnEvent devolve o evento ao organizador, com a razão.
+func (h *Handler) ReturnEvent(c *gin.Context) {
+	var in struct {
+		Note string `json:"note" binding:"required,max=500"`
+	}
+	if bind(c, &in) {
+		h.moveEvent(c, []string{models.EventSubmitted}, models.EventDraft, map[string]any{"review_note": in.Note}, nil)
+	}
+}
+
+// ActivateEvent aprova o evento. A comissão pode ser fixada no mesmo passo.
 func (h *Handler) ActivateEvent(c *gin.Context) {
-	h.moveEvent(c, models.EventDraft, models.EventActive, nil)
+	var in struct {
+		CommissionBP *int64 `json:"commission_bp" binding:"omitempty,min=0,max=10000"`
+	}
+	if c.Request.ContentLength != 0 && !bind(c, &in) {
+		return
+	}
+	f := map[string]any{"review_note": ""}
+	set(f, "commission_bp", in.CommissionBP)
+	h.moveEvent(c, []string{models.EventDraft, models.EventSubmitted}, models.EventActive, f, nil)
 }
 
 func (h *Handler) CloseEvent(c *gin.Context) {
-	h.moveEvent(c, models.EventActive, models.EventClosed, map[string]any{"closed_at": gorm.Expr("clock_timestamp()")})
+	h.moveEvent(c, []string{models.EventActive}, models.EventClosed, map[string]any{"closed_at": gorm.Expr("clock_timestamp()")}, nil)
 }
 
 // ── Produtos ──
@@ -163,19 +244,24 @@ func (h *Handler) ListProducts(c *gin.Context) {
 
 func (h *Handler) CreateProduct(c *gin.Context) {
 	var in struct {
-		OrganizerID uuid.UUID `json:"organizer_id" binding:"required"`
-		Name        string    `json:"name" binding:"required,max=150"`
-		Description string    `json:"description"`
-		Category    string    `json:"category"`
-		ImageURL    string    `json:"image_url"`
-		PriceCents  int64     `json:"price_cents" binding:"required,min=1,max=1000000000"`
+		OrganizerID *uuid.UUID `json:"organizer_id"`
+		Name        string     `json:"name" binding:"required,max=150"`
+		Description string     `json:"description"`
+		Category    string     `json:"category"`
+		ImageURL    string     `json:"image_url"`
+		PriceCents  int64      `json:"price_cents" binding:"required,min=1,max=1000000000"`
 	}
 	if !bind(c, &in) {
 		return
 	}
-	p := models.Product{OrganizerID: in.OrganizerID, Name: in.Name, Description: in.Description,
+	org, err := ownerOf(c, in.OrganizerID)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	p := models.Product{OrganizerID: org, Name: in.Name, Description: in.Description,
 		Category: in.Category, ImageURL: in.ImageURL, PriceCents: in.PriceCents, Active: true}
-	err := h.change(c, "product.created", func() string { return p.ID.String() }, in, func(tx *gorm.DB) error { return tx.Create(&p).Error })
+	err = h.change(c, "product.created", func() string { return p.ID.String() }, in, func(tx *gorm.DB) error { return tx.Create(&p).Error })
 	send(c, 201, p, err)
 }
 
@@ -217,24 +303,49 @@ func (h *Handler) ListBars(c *gin.Context) {
 
 func (h *Handler) CreateBar(c *gin.Context) {
 	var in struct {
-		OrganizerID uuid.UUID  `json:"organizer_id" binding:"required"`
-		EventID     *uuid.UUID `json:"event_id"`
-		Name        string     `json:"name" binding:"required,max=100"`
+		OrganizerID     *uuid.UUID `json:"organizer_id"`
+		EventID         *uuid.UUID `json:"event_id"`
+		Name            string     `json:"name" binding:"required,max=100"`
+		TerminalsWanted int        `json:"terminals_wanted" binding:"min=0,max=100"`
 	}
 	if !bind(c, &in) {
 		return
 	}
-	b := models.Bar{OrganizerID: in.OrganizerID, EventID: in.EventID, Name: in.Name, Active: true}
-	err := h.change(c, "bar.created", func() string { return b.ID.String() }, in, func(tx *gorm.DB) error { return tx.Create(&b).Error })
+	org, err := ownerOf(c, in.OrganizerID)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	b := models.Bar{OrganizerID: org, EventID: in.EventID, Name: in.Name, Active: true, TerminalsWanted: in.TerminalsWanted}
+	err = h.change(c, "bar.created", func() string { return b.ID.String() }, in, func(tx *gorm.DB) error {
+		if err := openEvent(tx, b.EventID); err != nil {
+			return err
+		}
+		return tx.Create(&b).Error
+	})
 	send(c, 201, b, err)
+}
+
+// openEvent recusa associar bares a um evento que já fechou.
+func openEvent(tx *gorm.DB, id *uuid.UUID) error {
+	if id == nil {
+		return nil
+	}
+	var n int64
+	err := tx.Model(&models.Event{}).Where("id = ? AND status = ?", *id, models.EventClosed).Count(&n).Error
+	if err == nil && n > 0 {
+		err = bad(409, "event_closed", "esse evento já fechou")
+	}
+	return err
 }
 
 func (h *Handler) UpdateBar(c *gin.Context) {
 	var in struct {
-		Name        *string    `json:"name" binding:"omitempty,min=1,max=100"`
-		Active      *bool      `json:"active"`
-		EventID     *uuid.UUID `json:"event_id"`
-		RemoveEvent bool       `json:"remove_event"`
+		Name            *string    `json:"name" binding:"omitempty,min=1,max=100"`
+		Active          *bool      `json:"active"`
+		EventID         *uuid.UUID `json:"event_id"`
+		RemoveEvent     bool       `json:"remove_event"`
+		TerminalsWanted *int       `json:"terminals_wanted" binding:"omitempty,min=0,max=100"`
 	}
 	if !bind(c, &in) {
 		return
@@ -243,10 +354,29 @@ func (h *Handler) UpdateBar(c *gin.Context) {
 	set(f, "name", in.Name)
 	set(f, "active", in.Active)
 	set(f, "event_id", in.EventID)
+	set(f, "terminals_wanted", in.TerminalsWanted)
 	if in.RemoveEvent {
 		f["event_id"] = nil
 	}
-	update[models.Bar](h, c, "bar.updated", f)
+	update(h, c, "bar.updated", f, func(tx *gorm.DB, b models.Bar) error {
+		next, moving := f["event_id"]
+		if !moving || (b.EventID == nil && next == nil) || (b.EventID != nil && next == *b.EventID) {
+			return nil
+		}
+		if isOrganizer(c) && b.EventID != nil {
+			var n int64
+			if err := tx.Model(&models.Event{}).Where("id = ? AND status = ?", *b.EventID, models.EventActive).Count(&n).Error; err != nil {
+				return err
+			}
+			if n > 0 {
+				return bad(409, "event_active", "o evento deste bar está a decorrer; peça a mudança à Etickets")
+			}
+		}
+		if next == nil {
+			return nil
+		}
+		return openEvent(tx, in.EventID)
+	})
 }
 
 // bar carrega o bar do URL, respeitando o organizador do utilizador.
@@ -333,11 +463,14 @@ func (h *Handler) AddBarUser(c *gin.Context) {
 	if b, ok := h.bar(c); ok {
 		err := h.change(c, "bar.user_added", b.ID.String, gin.H{"user_id": uid}, func(tx *gorm.DB) error {
 			var u models.User
-			if err := tx.First(&u, "id = ?", uid).Error; err != nil {
+			if err := own(c, tx, "organizer_id").First(&u, "id = ?", uid).Error; err != nil {
 				return err
 			}
 			if u.Role != models.RoleSeller {
 				return bad(400, "not_seller", "só vendedores podem ser associados a bares")
+			}
+			if u.OrganizerID != nil && *u.OrganizerID != b.OrganizerID {
+				return bad(400, "other_organizer", "este vendedor é de outro organizador")
 			}
 			return tx.Exec("INSERT INTO bar_users (bar_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING", b.ID, uid).Error
 		})
@@ -401,7 +534,10 @@ func (h *Handler) ListEventMethods(c *gin.Context) {
 		return
 	}
 	rows := []models.EventPaymentMethod{}
-	err := h.DB.Where("event_id = ?", id).Find(&rows).Error
+	err := own(c, h.DB, "organizer_id").First(&models.Event{}, "id = ?", id).Error
+	if err == nil {
+		err = h.DB.Where("event_id = ?", id).Find(&rows).Error
+	}
 	send(c, 200, gin.H{"payment_methods": rows}, err)
 }
 

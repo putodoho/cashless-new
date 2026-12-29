@@ -7,12 +7,12 @@ import (
 
 	"cashless-system/config"
 	"cashless-system/middleware"
-	"cashless-system/models"
 	"cashless-system/services"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Handler struct {
@@ -71,15 +71,35 @@ func paramID(c *gin.Context, name string) (uuid.UUID, bool) {
 	return id, true
 }
 
-// scope limita a consulta ao organizador do utilizador. A Etickets vê tudo e pode
-// filtrar com ?organizer_id=. Um organizador nunca escolhe este valor.
+// own limita a consulta aos dados do organizador do utilizador. Qualquer utilizador
+// ligado a um organizador fica limitado, seja qual for o perfil. A Etickets vê tudo.
+func own(c *gin.Context, q *gorm.DB, column string) *gorm.DB {
+	if org := middleware.User(c).OrganizerID; org != nil {
+		return q.Where(column+" = ?", *org)
+	}
+	return q
+}
+
+// scope é own mais o filtro ?organizer_id=, que só tem efeito para a Etickets.
 func scope(c *gin.Context, q *gorm.DB, column string) (*gorm.DB, error) {
-	u := middleware.User(c)
-	if u.Role == models.RoleOrganizer {
-		return q.Where(column+" = ?", *u.OrganizerID), nil
+	if middleware.User(c).OrganizerID != nil {
+		return own(c, q, column), nil
 	}
 	return filter(c, q, "organizer_id", column)
 }
+
+// ownerOf devolve o organizador do registo a criar. Um organizador nunca escolhe este valor.
+func ownerOf(c *gin.Context, asked *uuid.UUID) (uuid.UUID, error) {
+	if org := middleware.User(c).OrganizerID; org != nil {
+		return *org, nil
+	}
+	if asked == nil {
+		return uuid.Nil, bad(400, "missing", "organizer_id é obrigatório")
+	}
+	return *asked, nil
+}
+
+func isOrganizer(c *gin.Context) bool { return middleware.User(c).OrganizerID != nil }
 
 func filter(c *gin.Context, q *gorm.DB, param, column string) (*gorm.DB, error) {
 	s := c.Query(param)
@@ -115,8 +135,9 @@ func (h *Handler) change(c *gin.Context, action string, entity func() string, de
 	})
 }
 
-// update altera uma linha existente e devolve-a actualizada.
-func update[T any](h *Handler, c *gin.Context, action string, fields map[string]any) {
+// update altera uma linha existente e devolve-a actualizada. Um organizador só chega às
+// suas linhas; check corre na mesma transacção, com a linha já bloqueada.
+func update[T any](h *Handler, c *gin.Context, action string, fields map[string]any, check ...func(tx *gorm.DB, row T) error) {
 	id, ok := paramID(c, "id")
 	if !ok {
 		return
@@ -127,10 +148,18 @@ func update[T any](h *Handler, c *gin.Context, action string, fields map[string]
 	}
 	var row T
 	err := h.change(c, action, id.String, fields, func(tx *gorm.DB) error {
-		r := tx.Model(new(T)).Where("id = ?", id).Updates(fields)
-		if r.Error != nil {
-			return r.Error
+		if err := own(c, tx, "organizer_id").Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, "id = ?", id).Error; err != nil {
+			return err
 		}
+		for _, f := range check {
+			if err := f(tx, row); err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(new(T)).Where("id = ?", id).Updates(fields).Error; err != nil {
+			return err
+		}
+		row = *new(T)
 		return tx.First(&row, "id = ?", id).Error
 	})
 	send(c, 200, row, err)

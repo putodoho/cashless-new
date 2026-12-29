@@ -1,19 +1,22 @@
 'use client';
 
-import { useUser } from '@/components/shell';
+import { canManage, useUser } from '@/components/shell';
 import { Badge, Button, Check, ErrorBox, Field, FormModal, LinkButton, MoneyField, PageHeader, Select, Table } from '@/components/ui';
 import { api, useApi } from '@/lib/api';
-import { date, EVENT_STATUS, fromCents, money, toCents, toLocalInput } from '@/lib/format';
-import type { Event, EventMethod, FeeType, Organizer, PaymentMethod } from '@/lib/types';
+import { date, EVENT_STATUS, fromCents, money, percent, toCents, toLocalInput } from '@/lib/format';
+import type { Bar, Event, EventMethod, FeeType, Organizer, PaymentMethod, Terminal } from '@/lib/types';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
 
-type Action = { kind: 'new' } | { kind: 'edit' | 'activate' | 'close' | 'methods'; event: Event };
+type Action = { kind: 'new' } | { kind: 'edit' | 'submit' | 'return' | 'activate' | 'close' | 'methods'; event: Event };
 
-const feeText = (type: FeeType, value: number) => (type === 'percent' ? `${String(value / 100).replace('.', ',')}%` : money(value));
+const pending = (e: Event) => e.status === 'draft' || e.status === 'submitted';
+const feeText = (type: FeeType, value: number) => (type === 'percent' ? percent(value) : money(value));
 
 export default function EventsPage() {
-  const admin = useUser().role === 'admin';
+  const me = useUser();
+  const admin = me.role === 'admin';
+  const manage = canManage(me);
   const load = useApi<{ events: Event[] }>('/events');
   const orgs = useApi<{ organizers: Organizer[] }>(admin ? '/organizers' : null);
   const [action, setAction] = useState<Action>();
@@ -22,30 +25,47 @@ export default function EventsPage() {
 
   return (
     <>
-      <PageHeader title="Eventos">{admin && <Button onClick={() => setAction({ kind: 'new' })}><Plus className="h-4 w-4" />Novo evento</Button>}</PageHeader>
+      <PageHeader title="Eventos" text={manage && !admin ? 'Crie o evento, associe-lhe bares, produtos e vendedores, e envie-o para aprovação.' : undefined}>{manage && <Button onClick={() => setAction({ kind: 'new' })}><Plus className="h-4 w-4" />Novo evento</Button>}</PageHeader>
       <Table rows={load.data?.events} load={load} id={(e) => e.id} empty="Ainda não há eventos." cols={[
-        { head: 'Evento', cell: (e) => <span className="font-medium">{e.name}</span> },
+        { head: 'Evento', cell: (e) => (
+          <>
+            <span className="font-medium">{e.name}</span>
+            {e.status === 'draft' && e.review_note && <p className="mt-1 max-w-xs text-sm text-red-800">Devolvido pela Etickets: {e.review_note}</p>}
+          </>
+        ) },
         ...(admin ? [{ head: 'Organizador', cell: (e: Event) => orgName(e.organizer_id) }] : []),
-        { head: 'Início', cell: (e) => date(e.starts_at) },
-        { head: 'Fim', cell: (e) => date(e.closed_at ?? e.ends_at) },
-        { head: 'Taxa de devolução', cell: (e) => `${feeText(e.fee_during_type, e.fee_during_value)} durante, ${feeText(e.fee_after_type, e.fee_after_value)} depois` },
-        { head: 'Estado', cell: (e) => <Badge tone={e.status === 'active' ? 'green' : e.status === 'draft' ? 'blue' : 'gray'}>{EVENT_STATUS[e.status]}</Badge> },
-        ...(admin ? [{ head: '', cell: (e: Event) => (
-          <div className="flex justify-end gap-3">
-            <LinkButton onClick={() => setAction({ kind: 'edit', event: e })}>Editar</LinkButton>
-            <LinkButton onClick={() => setAction({ kind: 'methods', event: e })}>Pagamentos</LinkButton>
-            {e.status === 'draft' && <LinkButton onClick={() => setAction({ kind: 'activate', event: e })}>Activar</LinkButton>}
-            {e.status === 'active' && <LinkButton onClick={() => setAction({ kind: 'close', event: e })}>Fechar evento</LinkButton>}
+        { head: 'Início e fim', cell: (e) => <span className="whitespace-nowrap">{date(e.starts_at)}<br />{date(e.closed_at ?? e.ends_at)}</span> },
+        { head: 'Taxa de devolução', cell: (e) => !admin && pending(e) ? 'Por definir' : <>{feeText(e.fee_during_type, e.fee_during_value)} durante<br />{feeText(e.fee_after_type, e.fee_after_value)} depois</> },
+        { head: 'Comissão', right: true, cell: (e) => pending(e) && !e.commission_bp ? 'Por definir' : percent(e.commission_bp) },
+        { head: 'Estado', cell: (e) => <Badge tone={e.status === 'active' ? 'green' : e.status === 'submitted' ? 'amber' : e.status === 'draft' ? 'blue' : 'gray'}>{EVENT_STATUS[e.status]}</Badge> },
+        ...(manage ? [{ head: '', cell: (e: Event) => (
+          <div className="flex flex-wrap justify-end gap-x-3">
+            {(admin || e.status === 'draft') && <LinkButton onClick={() => setAction({ kind: 'edit', event: e })}>Editar</LinkButton>}
+            {!admin && e.status === 'draft' && <LinkButton onClick={() => setAction({ kind: 'submit', event: e })}>Enviar para aprovação</LinkButton>}
+            {admin && <LinkButton onClick={() => setAction({ kind: 'methods', event: e })}>Pagamentos</LinkButton>}
+            {admin && e.status === 'submitted' && <LinkButton onClick={() => setAction({ kind: 'return', event: e })}>Devolver</LinkButton>}
+            {admin && pending(e) && <LinkButton onClick={() => setAction({ kind: 'activate', event: e })}>{e.status === 'submitted' ? 'Rever e aprovar' : 'Activar'}</LinkButton>}
+            {admin && e.status === 'active' && <LinkButton onClick={() => setAction({ kind: 'close', event: e })}>Fechar evento</LinkButton>}
           </div>
         ) }] : []),
       ]} />
-      {action?.kind === 'new' && <EventForm organizers={orgs.data?.organizers ?? []} onClose={close} onSaved={load.reload} />}
-      {action?.kind === 'edit' && <EventForm event={action.event} organizers={[]} onClose={close} onSaved={load.reload} />}
+      {action?.kind === 'new' && <EventForm admin={admin} organizers={orgs.data?.organizers ?? []} onClose={close} onSaved={load.reload} />}
+      {action?.kind === 'edit' && <EventForm admin={admin} event={action.event} organizers={[]} onClose={close} onSaved={load.reload} />}
       {action?.kind === 'methods' && <Methods event={action.event} onClose={close} />}
       {action?.kind === 'activate' && (
-        <FormModal title={`Activar ${action.event.name}`} submit="Activar" onClose={close}
-          onSubmit={async () => { await api('POST', `/events/${action.event.id}/activate`); load.reload(); }}>
-          <p>Os terminais deste evento passam a aceitar recargas e vendas.</p>
+        <Approve event={action.event} onClose={close} onSaved={load.reload} />
+      )}
+      {action?.kind === 'submit' && (
+        <FormModal title={`Enviar ${action.event.name}`} submit="Enviar" onClose={close}
+          onSubmit={async () => { await api('POST', `/events/${action.event.id}/submit`); load.reload(); }}>
+          <p>A Etickets vai rever o evento, definir taxas e comissão e preparar os terminais.</p>
+          <p>Depois de enviar, já não pode mudar o nome nem as datas. Bares, produtos, preços e vendedores continuam nas suas mãos.</p>
+        </FormModal>
+      )}
+      {action?.kind === 'return' && (
+        <FormModal title={`Devolver ${action.event.name}`} submit="Devolver" onClose={close}
+          onSubmit={async (f) => { await api('POST', `/events/${action.event.id}/return`, { note: String(f.get('note')).trim() }); load.reload(); }}>
+          <Field label="O que falta corrigir?" name="note" required maxLength={500} hint="O organizador vê esta mensagem." />
         </FormModal>
       )}
       {action?.kind === 'close' && (
@@ -63,7 +83,53 @@ export default function EventsPage() {
   );
 }
 
-function EventForm({ event: e, organizers, onClose, onSaved }: { event?: Event; organizers: Organizer[]; onClose: () => void; onSaved: () => void }) {
+/** "3,5" → 350 pontos base. */
+function toPercent(text: string) {
+  const bp = toCents(text);
+  if (bp > 10000) throw new Error('A percentagem não pode passar de 100%.');
+  return bp;
+}
+
+/** Mostra à Etickets o que o organizador preparou e o que ainda falta antes de abrir. */
+function Approve({ event: e, onClose, onSaved }: { event: Event; onClose: () => void; onSaved: () => void }) {
+  const bars = useApi<{ bars: Bar[] }>(`/bars?event_id=${e.id}`);
+  const terminals = useApi<{ terminals: Terminal[] }>('/terminals');
+  const methods = useApi<{ payment_methods: EventMethod[] }>(`/events/${e.id}/payment-methods`);
+  const active = terminals.data?.terminals.filter((t) => t.active) ?? [];
+  const assigned = (id: string) => active.filter((t) => t.bar_id === id).length;
+  const missing = [
+    ...(bars.data?.bars.length === 0 ? ['Não há bares neste evento.'] : []),
+    ...(bars.data && terminals.data ? bars.data.bars.filter((b) => b.active && assigned(b.id) < Math.max(b.terminals_wanted, 1)).map((b) => `${b.name}: faltam terminais.`) : []),
+    ...(terminals.data && !active.some((t) => t.event_id === e.id) ? ['Não há terminais de recarga.'] : []),
+    ...(methods.data && !methods.data.payment_methods.some((m) => m.for_recharge) ? ['Não há métodos de pagamento para recargas.'] : []),
+    ...(methods.data && !methods.data.payment_methods.some((m) => m.for_refund) ? ['Não há métodos de pagamento para devoluções.'] : []),
+  ];
+  return (
+    <FormModal title={`Aprovar ${e.name}`} submit="Aprovar e abrir" onClose={onClose}
+      onSubmit={async (f) => { await api('POST', `/events/${e.id}/activate`, { commission_bp: toPercent(String(f.get('commission'))) }); onSaved(); }}>
+      <p className="text-sm text-gray-700">{date(e.starts_at)} até {date(e.ends_at)}</p>
+      <ErrorBox>{bars.error || terminals.error || methods.error}</ErrorBox>
+      {!!bars.data?.bars.length && (
+        <ul className="divide-y divide-gray-100 rounded-lg border border-gray-200 text-sm">
+          {bars.data.bars.map((b) => (
+            <li key={b.id} className="flex justify-between gap-4 px-3 py-2"><span>{b.name}{!b.active && ' (inactivo)'}</span><span>{assigned(b.id)} de {b.terminals_wanted} terminais</span></li>
+          ))}
+        </ul>
+      )}
+      {missing.length > 0 && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <p className="font-medium">Ainda falta:</p>
+          <ul className="list-disc pl-5">{missing.map((m) => <li key={m}>{m}</li>)}</ul>
+          <p className="mt-1">Pode aprovar já e completar depois.</p>
+        </div>
+      )}
+      <Field label="Comissão da Etickets sobre as vendas (%)" name="commission" inputMode="decimal" defaultValue={e.commission_bp ? fromCents(e.commission_bp) : ''} required hint="O organizador vê esta percentagem no resumo." />
+      <p className="text-sm">Ao aprovar, os terminais deste evento passam logo a aceitar recargas e vendas.</p>
+    </FormModal>
+  );
+}
+
+function EventForm({ admin, event: e, organizers, onClose, onSaved }: { admin: boolean; event?: Event; organizers: Organizer[]; onClose: () => void; onSaved: () => void }) {
   const [during, setDuring] = useState<FeeType>(e?.fee_during_type ?? 'percent');
   const [after, setAfter] = useState<FeeType>(e?.fee_after_type ?? 'percent');
   const fee = (label: string, name: string, type: FeeType, setType: (t: FeeType) => void, value: number) => (
@@ -79,10 +145,19 @@ function EventForm({ event: e, organizers, onClose, onSaved }: { event?: Event; 
   return (
     <FormModal title={e ? `Editar ${e.name}` : 'Novo evento'} onClose={onClose} onSubmit={async (f) => {
       const text = (k: string) => String(f.get(k));
-      const body = {
+      const basic = {
         name: text('name').trim(),
         starts_at: new Date(text('starts_at')).toISOString(),
         ends_at: new Date(text('ends_at')).toISOString(),
+      };
+      if (basic.ends_at <= basic.starts_at) throw new Error('O fim deve ser depois do início.');
+      if (!admin) {
+        await (e ? api('PATCH', `/events/${e.id}`, basic) : api('POST', '/events', basic));
+        return onSaved();
+      }
+      const body = {
+        ...basic,
+        ...(f.has('commission') ? { commission_bp: toPercent(text('commission')) } : {}),
         max_recharge_cents: toCents(text('max_recharge')),
         refund_window_hours: Number(text('refund_window_hours')),
         fee_during_type: during, fee_during_value: toCents(text('fee_during')),
@@ -92,12 +167,11 @@ function EventForm({ event: e, organizers, onClose, onSaved }: { event?: Event; 
         cancel_approval_cents: toCents(text('cancel_approval')),
         cancel_approval_minutes: Number(text('cancel_minutes')),
       };
-      if (body.ends_at <= body.starts_at) throw new Error('O fim deve ser depois do início.');
       if ((during === 'percent' && body.fee_during_value > 10000) || (after === 'percent' && body.fee_after_value > 10000)) throw new Error('A taxa não pode passar de 100%.');
       await (e ? api('PATCH', `/events/${e.id}`, body) : api('POST', '/events', { ...body, organizer_id: text('organizer_id') }));
       onSaved();
     }}>
-      {!e && (
+      {!e && admin && (
         <Select label="Organizador" name="organizer_id" required defaultValue="">
           <option value="" disabled>Escolha</option>
           {organizers.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
@@ -108,18 +182,24 @@ function EventForm({ event: e, organizers, onClose, onSaved }: { event?: Event; 
         <Field label="Início" name="starts_at" type="datetime-local" defaultValue={e && toLocalInput(e.starts_at)} required />
         <Field label="Fim previsto" name="ends_at" type="datetime-local" defaultValue={e && toLocalInput(e.ends_at)} required />
       </div>
-      <h3 className="border-t border-gray-200 pt-4 font-semibold">Devoluções</h3>
-      {fee('Taxa durante o evento', 'fee_during', during, setDuring, e?.fee_during_value ?? 0)}
-      {fee('Taxa depois do evento', 'fee_after', after, setAfter, e?.fee_after_value ?? 0)}
-      <Field label="Prazo depois do fecho (horas)" name="refund_window_hours" type="number" min={0} max={8760} defaultValue={e?.refund_window_hours ?? 12} required />
-      <h3 className="border-t border-gray-200 pt-4 font-semibold">Limites de segurança</h3>
-      <MoneyField label="Recarga máxima" name="max_recharge" defaultValue={fromCents(e?.max_recharge_cents ?? 1000000)} required />
-      <div className="grid gap-3 sm:grid-cols-2">
-        <MoneyField label="Pedir PIN acima de" name="pin_threshold" defaultValue={fromCents(e?.pin_threshold_cents ?? 50000)} hint="Só em compras por QR ou número" required />
-        <MoneyField label="Limite sem PIN em 24h" name="no_pin_daily" defaultValue={fromCents(e?.no_pin_daily_limit_cents ?? 100000)} hint="Por cartão, por QR ou número" required />
-        <MoneyField label="Supervisor para cancelar acima de" name="cancel_approval" defaultValue={fromCents(e?.cancel_approval_cents ?? 100000)} required />
-        <Field label="Supervisor para cancelar após (minutos)" name="cancel_minutes" type="number" min={0} defaultValue={e?.cancel_approval_minutes ?? 15} required />
-      </div>
+      {!admin && <p className="text-sm text-gray-700">As taxas, os limites e a comissão são definidos pela Etickets na aprovação.</p>}
+      {admin && (
+        <>
+          <Field label="Comissão da Etickets sobre as vendas (%)" name="commission" inputMode="decimal" defaultValue={fromCents(e?.commission_bp ?? 0)} disabled={e?.status === 'closed'} required />
+          <h3 className="border-t border-gray-200 pt-4 font-semibold">Devoluções</h3>
+          {fee('Taxa durante o evento', 'fee_during', during, setDuring, e?.fee_during_value ?? 0)}
+          {fee('Taxa depois do evento', 'fee_after', after, setAfter, e?.fee_after_value ?? 0)}
+          <Field label="Prazo depois do fecho (horas)" name="refund_window_hours" type="number" min={0} max={8760} defaultValue={e?.refund_window_hours ?? 12} required />
+          <h3 className="border-t border-gray-200 pt-4 font-semibold">Limites de segurança</h3>
+          <MoneyField label="Recarga máxima" name="max_recharge" defaultValue={fromCents(e?.max_recharge_cents ?? 1000000)} required />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <MoneyField label="Pedir PIN acima de" name="pin_threshold" defaultValue={fromCents(e?.pin_threshold_cents ?? 50000)} hint="Só em compras por QR ou número" required />
+            <MoneyField label="Limite sem PIN em 24h" name="no_pin_daily" defaultValue={fromCents(e?.no_pin_daily_limit_cents ?? 100000)} hint="Por cartão, por QR ou número" required />
+            <MoneyField label="Supervisor para cancelar acima de" name="cancel_approval" defaultValue={fromCents(e?.cancel_approval_cents ?? 100000)} required />
+            <Field label="Supervisor para cancelar após (minutos)" name="cancel_minutes" type="number" min={0} defaultValue={e?.cancel_approval_minutes ?? 15} required />
+          </div>
+        </>
+      )}
     </FormModal>
   );
 }

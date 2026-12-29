@@ -1,4 +1,6 @@
 const number = new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: 'always' } as Intl.NumberFormatOptions);
+/** Pontos base → "3,5%". */
+export const percent = (bp: number) => `${String(bp / 100).replace('.', ',')}%`;
 const dateTime = new Intl.DateTimeFormat('pt-PT', { dateStyle: 'short', timeStyle: 'short' });
 
 export const money = (cents: number) => `${number.format(cents / 100)} MZN`;
@@ -26,6 +28,7 @@ export const ROLES = {
   recharge_operator: 'Operador de recarga',
   seller: 'Vendedor',
   organizer: 'Organizador',
+  organizer_viewer: 'Consulta do organizador',
 } as const;
-export const EVENT_STATUS = { draft: 'Rascunho', active: 'Activo', closed: 'Fechado' } as const;
+export const EVENT_STATUS = { draft: 'Rascunho', submitted: 'Por aprovar', active: 'Activo', closed: 'Fechado' } as const;
 export const TX_TYPES = { recharge: 'Recarga', purchase: 'Compra', refund: 'Devolução', reversal: 'Cancelamento' } as const;

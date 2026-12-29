@@ -19,7 +19,11 @@ export function useUser() {
   return user;
 }
 
-const viewers: Role[] = ['admin', 'supervisor', 'organizer'];
+/** Quem pode criar e alterar eventos, bares, produtos e vendedores. O servidor volta a verificar. */
+export const canManage = (u: User) => u.role === 'admin' || u.role === 'organizer';
+
+const viewers: Role[] = ['admin', 'supervisor', 'organizer', 'organizer_viewer'];
+const managers: Role[] = ['admin', 'organizer'];
 const admin: Role[] = ['admin'];
 const menu = [
   { href: '/dashboard', title: 'Resumo', icon: LayoutDashboard, roles: viewers },
@@ -29,7 +33,7 @@ const menu = [
   { href: '/dashboard/products', title: 'Produtos', icon: Package, roles: viewers },
   { href: '/dashboard/cards', title: 'Cartões', icon: CreditCard, roles: admin },
   { href: '/dashboard/terminals', title: 'Terminais', icon: Smartphone, roles: admin },
-  { href: '/dashboard/users', title: 'Utilizadores', icon: Users, roles: admin },
+  { href: '/dashboard/users', title: 'Utilizadores', icon: Users, roles: managers },
   { href: '/dashboard/organizers', title: 'Organizadores', icon: Building2, roles: admin },
   { href: '/dashboard/payment-methods', title: 'Pagamentos', icon: Banknote, roles: admin },
   { href: '/dashboard/audit', title: 'Auditoria', icon: ScrollText, roles: admin },
