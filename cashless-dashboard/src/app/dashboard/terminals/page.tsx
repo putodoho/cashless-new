@@ -1,64 +1,76 @@
 'use client';
 
-import { ActiveBadge, Button, Check, Field, FormModal, LinkButton, Modal, PageHeader, Select, Table } from '@/components/ui';
+import { EventSelect, OrganizerSelect, useOwners, type Owners } from '@/components/scope';
+import { ActiveBadge, Button, Check, ErrorBox, Field, FormModal, LinkButton, Modal, PageHeader, Select, Table } from '@/components/ui';
 import { api, useApi } from '@/lib/api';
 import { date } from '@/lib/format';
-import type { Bar, Event, Terminal } from '@/lib/types';
+import type { Bar, Terminal } from '@/lib/types';
 import { Plus } from 'lucide-react';
-import { useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useState } from 'react';
 
 const TYPES = { sales: 'Vendas', recharge: 'Recargas' };
 
 export default function TerminalsPage() {
+  return <Suspense><Terminals /></Suspense>;
+}
+
+function Terminals() {
+  const linked = useSearchParams().get('event') ?? '';
   const load = useApi<{ terminals: Terminal[] }>('/terminals');
   const bars = useApi<{ bars: Bar[] }>('/bars');
-  const events = useApi<{ events: Event[] }>('/events');
+  const owners = useOwners();
+  const [pick, setPick] = useState<{ org: string; event: string }>();
   const [form, setForm] = useState<Terminal | 'new'>();
-  const [type, setType] = useState<Terminal['type']>('sales');
   const [activate, setActivate] = useState<Terminal>();
   const [code, setCode] = useState<{ terminal: string; activation_code: string; expires_at: string }>();
-  const t = form === 'new' ? undefined : form;
-  const kind = t?.type ?? type;
-  const place = (r: Terminal) => r.type === 'sales' ? bars.data?.bars.find((b) => b.id === r.bar_id)?.name : events.data?.events.find((e) => e.id === r.event_id)?.name;
+
+  // Vindo da página Eventos, abre já filtrado por esse evento.
+  const { org, event } = pick ?? { org: owners.event(linked)?.organizer_id ?? '', event: owners.event(linked) ? linked : '' };
+  const place = (t: Terminal) => {
+    const bar = bars.data?.bars.find((b) => b.id === t.bar_id);
+    const ev = owners.event(bar ? bar.event_id : t.event_id);
+    return { bar, ev, org: bar?.organizer_id ?? ev?.organizer_id };
+  };
+  const ready = owners.ready && bars.data;
+  const rows = ready && load.data?.terminals.filter((t) => {
+    const p = place(t);
+    return org === 'none' ? !p.org : (!org || p.org === org) && (!event || p.ev?.id === event);
+  });
 
   return (
     <>
-      <PageHeader title="Terminais" text="Cada aparelho é activado uma vez com um código."><Button onClick={() => { setType('sales'); setForm('new'); }}><Plus className="h-4 w-4" />Novo terminal</Button></PageHeader>
-      <Table rows={load.data?.terminals} load={load} id={(r) => r.id} empty="Ainda não há terminais." cols={[
+      <PageHeader title="Terminais" text="Cada aparelho é activado uma vez com um código.">
+        <Button onClick={() => setForm('new')} disabled={!ready}><Plus className="h-4 w-4" />Novo terminal</Button>
+      </PageHeader>
+      <div className="mb-4 grid max-w-2xl gap-3 sm:grid-cols-2">
+        <Select label="Organizador" value={org} onChange={(e) => setPick({ org: e.target.value, event: '' })}>
+          <option value="">Todos</option>
+          <option value="none">Por associar</option>
+          {owners.organizers.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+        </Select>
+        <EventSelect owners={owners} org={org === 'none' ? '' : org} value={event} onChange={(id) => setPick({ org, event: id })} />
+      </div>
+      <ErrorBox>{owners.error || bars.error}</ErrorBox>
+      <Table rows={rows || undefined} load={load} id={(r) => r.id} empty="Nenhum terminal aqui." cols={[
         { head: 'Terminal', cell: (r) => <span className="font-medium">{r.code}</span> },
         { head: 'Tipo', cell: (r) => TYPES[r.type] },
-        { head: 'Bar ou evento', cell: (r) => place(r) ?? 'Por associar' },
+        { head: 'Organizador', cell: (r) => owners.organizer(place(r).org)?.name ?? 'Por associar' },
+        { head: 'Evento', cell: (r) => place(r).ev?.name ?? '—' },
+        { head: 'Bar', cell: (r) => place(r).bar?.name ?? '—' },
         { head: 'Último contacto', cell: (r) => (r.last_seen_at ? date(r.last_seen_at) : 'Nunca') },
         { head: 'Estado', cell: (r) => <ActiveBadge active={r.active} /> },
         { head: '', cell: (r) => (
-          <div className="flex justify-end gap-3">
+          <div className="flex flex-wrap justify-end gap-x-3">
             <LinkButton onClick={() => setForm(r)}>Editar</LinkButton>
             {r.active && <LinkButton onClick={() => setActivate(r)}>Gerar código</LinkButton>}
           </div>
         ) },
       ]} />
-      {form && (
-        <FormModal title={t ? `Editar ${t.code}` : 'Novo terminal'} onClose={() => setForm(undefined)} onSubmit={async (f) => {
-          const target = String(f.get('target'));
-          const body = target ? { [kind === 'sales' ? 'bar_id' : 'event_id']: target } : {};
-          await (t ? api('PATCH', `/terminals/${t.id}`, { ...body, active: f.has('active') }) : api('POST', '/terminals', { ...body, code: f.get('code'), type }));
-          load.reload();
-        }}>
-          {!t && (
-            <>
-              <Field label="Número do terminal" name="code" placeholder="T-014" required maxLength={30} />
-              <Select label="Tipo" value={type} onChange={(e) => setType(e.target.value as Terminal['type'])}>
-                <option value="sales">Vendas</option>
-                <option value="recharge">Recargas</option>
-              </Select>
-            </>
-          )}
-          <Select key={kind} label={kind === 'sales' ? 'Bar' : 'Evento'} name="target" defaultValue={(kind === 'sales' ? t?.bar_id : t?.event_id) ?? ''} required={!!(t?.bar_id || t?.event_id)}>
-            <option value="" disabled={!!(t?.bar_id || t?.event_id)}>Associar depois</option>
-            {(kind === 'sales' ? bars.data?.bars : events.data?.events.filter((e) => e.status !== 'closed' || e.id === t?.event_id))?.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-          </Select>
-          {t && <Check label="Activo (desactivar revoga o aparelho; voltar a usá-lo exige um novo código)" name="active" defaultChecked={t.active} />}
-        </FormModal>
+      {form && ready && (
+        <TerminalForm owners={owners} bars={bars.data!.bars} terminals={load.data?.terminals ?? []} terminal={form === 'new' ? undefined : form}
+          start={form === 'new' ? { org: org === 'none' ? '' : org, event } : { org: place(form).org ?? '', event: place(form).ev?.id ?? (form.bar_id ? 'none' : '') }}
+          onClose={() => setForm(undefined)} onSaved={load.reload} />
       )}
       {activate && (
         <FormModal title={`Activar ${activate.code}`} submit="Gerar código" onClose={() => setActivate(undefined)} onSubmit={async () => {
@@ -75,5 +87,51 @@ export default function TerminalsPage() {
         </Modal>
       )}
     </>
+  );
+}
+
+/** Associa por passos: organizador, evento e, nas vendas, o bar. Mudar um passo limpa os seguintes. */
+function TerminalForm({ owners, bars, terminals, terminal: t, start, onClose, onSaved }: {
+  owners: Owners; bars: Bar[]; terminals: Terminal[]; terminal?: Terminal;
+  start: { org: string; event: string }; onClose: () => void; onSaved: () => void;
+}) {
+  const [type, setType] = useState<Terminal['type']>(t?.type ?? 'sales');
+  const [org, setOrg] = useState(start.org);
+  const [event, setEvent] = useState(start.event);
+  const [bar, setBar] = useState(t?.bar_id ?? '');
+  const linked = !!(t?.bar_id || t?.event_id);
+  const sales = type === 'sales';
+  const choices = bars.filter((b) => b.organizer_id === org && (event === 'none' ? !b.event_id : b.event_id === event) && (b.active || b.id === t?.bar_id));
+  const count = (id: string) => terminals.filter((x) => x.active && x.bar_id === id).length;
+
+  return (
+    <FormModal title={t ? `Editar ${t.code}` : 'Novo terminal'} onClose={onClose} onSubmit={async (f) => {
+      const target = sales ? bar : event;
+      if (org && !target) throw new Error(sales ? 'Escolha o evento e o bar.' : 'Escolha o evento.');
+      const body = target ? { [sales ? 'bar_id' : 'event_id']: target } : {};
+      await (t ? api('PATCH', `/terminals/${t.id}`, { ...body, active: f.has('active') }) : api('POST', '/terminals', { ...body, code: f.get('code'), type }));
+      onSaved();
+    }}>
+      {!t && (
+        <>
+          <Field label="Número do terminal" name="code" placeholder="T-014" required maxLength={30} />
+          <Select label="Tipo" value={type} onChange={(e) => { setType(e.target.value as Terminal['type']); setBar(''); if (event === 'none') setEvent(''); }}>
+            <option value="sales">Vendas</option>
+            <option value="recharge">Recargas</option>
+          </Select>
+        </>
+      )}
+      <OrganizerSelect owners={owners} value={org} all={linked ? 'Escolha' : 'Associar depois'} required={linked} onChange={(id) => { setOrg(id); setEvent(''); setBar(''); }} />
+      <EventSelect owners={owners} org={org} value={event} all="Escolha" required={!!org} none={sales ? 'Bares sem evento' : undefined}
+        only={(e) => e.status !== 'closed' || e.id === start.event} onChange={(id) => { setEvent(id); setBar(''); }} />
+      {sales && (
+        <Select label="Bar" value={bar} onChange={(e) => setBar(e.target.value)} disabled={!event} required={!!org}>
+          <option value="" disabled={!!org}>{event ? 'Escolha' : 'Escolha primeiro o evento'}</option>
+          {choices.map((b) => <option key={b.id} value={b.id}>{b.name} · {count(b.id)} de {b.terminals_wanted} terminais</option>)}
+        </Select>
+      )}
+      {sales && event && choices.length === 0 && <p className="text-sm text-gray-700">Este evento ainda não tem bares.</p>}
+      {t && <Check label="Activo (desactivar revoga o aparelho; voltar a usá-lo exige um novo código)" name="active" defaultChecked={t.active} />}
+    </FormModal>
   );
 }

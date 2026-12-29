@@ -6,6 +6,7 @@ import { api, useApi } from '@/lib/api';
 import { date, EVENT_STATUS, fromCents, money, percent, toCents, toLocalInput } from '@/lib/format';
 import type { Bar, Event, EventMethod, FeeType, Organizer, PaymentMethod, Terminal } from '@/lib/types';
 import { Plus } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 
 type Action = { kind: 'new' } | { kind: 'edit' | 'submit' | 'return' | 'activate' | 'close' | 'methods'; event: Event };
@@ -43,6 +44,7 @@ export default function EventsPage() {
             {(admin || e.status === 'draft') && <LinkButton onClick={() => setAction({ kind: 'edit', event: e })}>Editar</LinkButton>}
             {!admin && e.status === 'draft' && <LinkButton onClick={() => setAction({ kind: 'submit', event: e })}>Enviar para aprovação</LinkButton>}
             {admin && <LinkButton onClick={() => setAction({ kind: 'methods', event: e })}>Pagamentos</LinkButton>}
+            {admin && e.status !== 'closed' && <Link href={`/dashboard/terminals?event=${e.id}`} className="flex min-h-8 items-center px-1 font-medium text-blue-700 hover:underline">Terminais</Link>}
             {admin && e.status === 'submitted' && <LinkButton onClick={() => setAction({ kind: 'return', event: e })}>Devolver</LinkButton>}
             {admin && pending(e) && <LinkButton onClick={() => setAction({ kind: 'activate', event: e })}>{e.status === 'submitted' ? 'Rever e aprovar' : 'Activar'}</LinkButton>}
             {admin && e.status === 'active' && <LinkButton onClick={() => setAction({ kind: 'close', event: e })}>Fechar evento</LinkButton>}
@@ -120,7 +122,7 @@ function Approve({ event: e, onClose, onSaved }: { event: Event; onClose: () => 
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
           <p className="font-medium">Ainda falta:</p>
           <ul className="list-disc pl-5">{missing.map((m) => <li key={m}>{m}</li>)}</ul>
-          <p className="mt-1">Pode aprovar já e completar depois.</p>
+          <p className="mt-1">Pode aprovar já e completar depois. <Link href={`/dashboard/terminals?event=${e.id}`} className="font-medium underline">Tratar dos terminais</Link></p>
         </div>
       )}
       <Field label="Comissão da Etickets sobre as vendas (%)" name="commission" inputMode="decimal" defaultValue={e.commission_bp ? fromCents(e.commission_bp) : ''} required hint="O organizador vê esta percentagem no resumo." />

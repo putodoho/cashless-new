@@ -1,21 +1,31 @@
 'use client';
 
+import { EventSelect, OrganizerSelect, useOwners } from '@/components/scope';
 import { Badge, Field, LinkButton, Modal, PageHeader, Pager, Select, Table } from '@/components/ui';
 import { useApi } from '@/lib/api';
 import { date, money, TX_TYPES } from '@/lib/format';
-import type { Bar, Event, Transaction } from '@/lib/types';
+import type { Bar, Transaction } from '@/lib/types';
 import { useState } from 'react';
 
 const SIZE = 50;
 const BY: Record<string, string> = { nfc: 'NFC', qr: 'QR', number: 'Número', transaction: 'Transacção' };
 
 export default function TransactionsPage() {
-  const events = useApi<{ events: Event[] }>('/events');
+  const owners = useOwners();
   const bars = useApi<{ bars: Bar[] }>('/bars');
-  const [f, setF] = useState({ event_id: '', bar_id: '', type: '', from: '', to: '' });
+  const [f, setF] = useState({ organizer_id: '', event_id: '', bar_id: '', type: '', from: '', to: '' });
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<Transaction>();
-  const change = (k: keyof typeof f, v: string) => { setF({ ...f, [k]: v }); setPage(1); };
+  // Mudar o organizador ou o evento limpa as escolhas que dependem deles.
+  const change = (k: keyof typeof f, v: string) => {
+    setF({ ...f, ...(k === 'organizer_id' ? { event_id: '', bar_id: '' } : k === 'event_id' ? { bar_id: '' } : {}), [k]: v });
+    setPage(1);
+  };
+  const owner = f.organizer_id || owners.event(f.event_id)?.organizer_id;
+  const noOwner = owners.admin && !owner;
+  // Um bar pode ter mudado de evento: mostram-se todos os do organizador, com os do evento primeiro.
+  const choices = (bars.data?.bars ?? []).filter((b) => !owner || b.organizer_id === owner)
+    .sort((a, b) => Number(b.event_id === f.event_id) - Number(a.event_id === f.event_id));
 
   const query = new URLSearchParams({ page: String(page), limit: String(SIZE) });
   for (const [k, v] of Object.entries(f)) if (v) query.set(k, k === 'from' || k === 'to' ? new Date(v).toISOString() : v);
@@ -24,14 +34,12 @@ export default function TransactionsPage() {
   return (
     <>
       <PageHeader title="Transacções" text="Só consulta. Os cancelamentos são feitos na aplicação de recargas." />
-      <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        <Select label="Evento" value={f.event_id} onChange={(e) => change('event_id', e.target.value)}>
-          <option value="">Todos</option>
-          {events.data?.events.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-        </Select>
-        <Select label="Bar" value={f.bar_id} onChange={(e) => change('bar_id', e.target.value)}>
-          <option value="">Todos</option>
-          {bars.data?.bars.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+      <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <OrganizerSelect owners={owners} value={f.organizer_id} onChange={(v) => change('organizer_id', v)} />
+        <EventSelect owners={owners} org={f.organizer_id} value={f.event_id} onChange={(v) => change('event_id', v)} />
+        <Select label="Bar" value={f.bar_id} onChange={(e) => change('bar_id', e.target.value)} disabled={noOwner}>
+          <option value="">{noOwner ? 'Escolha primeiro o organizador' : 'Todos'}</option>
+          {choices.map((b) => <option key={b.id} value={b.id}>{b.name} ({owners.event(b.event_id)?.name ?? 'sem evento'})</option>)}
         </Select>
         <Select label="Tipo" value={f.type} onChange={(e) => change('type', e.target.value)}>
           <option value="">Todos</option>

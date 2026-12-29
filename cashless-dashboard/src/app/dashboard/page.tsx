@@ -1,6 +1,7 @@
 'use client';
 
 import { Button, ErrorBox, PageHeader, Select, Table } from '@/components/ui';
+import { OrganizerSelect, useOwners } from '@/components/scope';
 import { useUser } from '@/components/shell';
 import { useApi } from '@/lib/api';
 import { date, EVENT_STATUS, money, percent } from '@/lib/format';
@@ -11,9 +12,11 @@ import { useEffect, useState } from 'react';
 export default function SummaryPage() {
   const mine = !!useUser().organizer_id;
   const events = useApi<{ events: Event[] }>('/events');
+  const owners = useOwners();
+  const [org, setOrg] = useState('');
   const [picked, setPicked] = useState('');
   const [now] = useState(() => Date.now());
-  const list = events.data?.events;
+  const list = events.data?.events.filter((e) => !org || e.organizer_id === org);
   const id = picked || (list?.find((e) => e.status === 'active' && Date.parse(e.starts_at) <= now) ?? list?.find((e) => e.status === 'active') ?? list?.[0])?.id;
   const report = useApi<Report>(id ? `/events/${id}/report` : null);
   const { reload } = report;
@@ -29,6 +32,7 @@ export default function SummaryPage() {
   return (
     <>
       <PageHeader title="Resumo" text={live ? 'Evento a decorrer: actualiza a cada 30 segundos.' : undefined}>
+        <div className="w-56 empty:hidden"><OrganizerSelect owners={owners} value={org} onChange={(v) => { setOrg(v); setPicked(''); }} /></div>
         {!!list?.length && (
           <div className="w-64"><Select label="Evento" value={id} onChange={(e) => setPicked(e.target.value)}>
             {list.map((e) => <option key={e.id} value={e.id}>{e.name} ({EVENT_STATUS[e.status]})</option>)}

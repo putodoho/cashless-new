@@ -1,6 +1,7 @@
 'use client';
 
 import { canManage, useUser } from '@/components/shell';
+import { useOwners } from '@/components/scope';
 import { ActiveBadge, Button, Check, ErrorBox, Field, FormModal, LinkButton, PageHeader, Select, Table } from '@/components/ui';
 import { api, useApi } from '@/lib/api';
 import { date, fromCents, money, toCents } from '@/lib/format';
@@ -15,6 +16,7 @@ type Action = { kind: 'add' } | { kind: 'edit' | 'remove'; p: BarProduct } | { k
 export default function BarPage() {
   const { id } = useParams<{ id: string }>();
   const manage = canManage(useUser());
+  const owners = useOwners();
   const bars = useApi<{ bars: Bar[] }>('/bars');
   const bar = bars.data?.bars.find((b) => b.id === id);
   const items = useApi<{ products: BarProduct[] }>(`/bars/${id}/products`);
@@ -37,7 +39,7 @@ export default function BarPage() {
     <>
       <Link href="/dashboard/bars" className="mb-3 inline-flex items-center gap-1 text-sm text-blue-700 hover:underline"><ArrowLeft className="h-4 w-4" />Bares</Link>
       <ErrorBox retry={bars.reload}>{bars.error || (bars.data && !bar && 'Bar não encontrado.')}</ErrorBox>
-      <PageHeader title={bar?.name ?? 'Bar'}>{manage && <Button onClick={() => setAction({ kind: 'add' })}><Plus className="h-4 w-4" />Adicionar produto</Button>}</PageHeader>
+      <PageHeader title={bar?.name ?? 'Bar'} text={bar && [owners.organizer(bar.organizer_id)?.name, owners.event(bar.event_id)?.name ?? 'Sem evento'].filter(Boolean).join(' · ')}>{manage && <Button onClick={() => setAction({ kind: 'add' })}><Plus className="h-4 w-4" />Adicionar produto</Button>}</PageHeader>
       <Table rows={items.data?.products} load={items} id={(p) => p.product_id} empty="Este bar ainda não tem produtos." cols={[
         { head: 'Produto', cell: (p) => <span className="font-medium">{p.name}</span> },
         { head: 'Categoria', cell: (p) => p.category || '—' },
