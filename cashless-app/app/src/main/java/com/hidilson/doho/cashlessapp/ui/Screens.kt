@@ -261,11 +261,11 @@ private fun Hub(m: AppModel) {
         Panel { T("Saldo", color = Muted); T(money(c.balance), 36.sp, bold = true) }
         if (active) Big("Recarregar", { m.go(Screen.Amount) }, color = m.color, enabled = !m.busy)
         Big("Movimentos e cancelar", m::movements, color = m.color, filled = false, enabled = !m.busy)
-        if (!nfc) T("Para devolver saldo, definir PIN ou imprimir o QR, encoste o cartão.", color = Muted)
+        if (!nfc) T(if (m.canPrint) "Para devolver saldo, definir PIN ou imprimir o QR, encoste o cartão." else "Para devolver saldo ou definir PIN, encoste o cartão.", color = Muted)
         Big("Devolver saldo", m::quoteRefund, color = m.color, filled = !active, enabled = nfc && c.balance > 0 && !m.busy)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Big(if (c.hasPin) "Mudar PIN" else "Definir PIN", { m.go(Screen.SetPin) }, Modifier.weight(1f), m.color, false, nfc && !m.busy)
-            Big("Imprimir QR", m::printCodes, Modifier.weight(1f), m.color, false, nfc && !m.busy)
+            if (m.canPrint) Big("Imprimir QR", m::printCodes, Modifier.weight(1f), m.color, false, nfc && !m.busy)
         }
     }
 }
@@ -425,7 +425,7 @@ private fun CountCheck(m: AppModel) {
 private fun CashClosed(m: AppModel, c: CashClosing) {
     val color = if (c.missing > 0) Red else if (c.extra > 0) Amber else Green
     Page("Caixa fechada", color, null, "${c.operator} · ${date(c.closedAt)}", m.error, bottom = {
-        Big(m.printing ?: "Imprimir de novo", { m.reprint(c) }, color = m.color, filled = false, enabled = m.printing == null)
+        if (m.canPrint) Big(m.printing ?: "Imprimir de novo", { m.reprint(c) }, color = m.color, filled = false, enabled = m.printing == null)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Big("Nova caixa", m::home, Modifier.weight(1f), m.color, filled = false)
             Big("Sair", m::logout, Modifier.weight(1f), m.color)
@@ -464,10 +464,10 @@ private fun Movements(m: AppModel, s: Screen.Movements) = Page(s.title, m.color,
 @Composable
 private fun Movement(m: AppModel, t: Transaction) {
     val canCancel = m.session?.isSales == false && m.session?.isActive == true && t.reversedBy == null && (t.type == "purchase" || t.type == "recharge")
-    Page(typeName(t.type), m.color, m::back, date(t.createdAt), m.error, bottom = {
-        Big(m.printing ?: "Imprimir 2ª via", { m.reprint(t) }, color = m.color, filled = false, enabled = m.printing == null)
+    Page(typeName(t.type), m.color, m::back, date(t.createdAt), m.error, bottom = if (!m.canPrint && !canCancel) null else { {
+        if (m.canPrint) Big(m.printing ?: "Imprimir 2ª via", { m.reprint(t) }, color = m.color, filled = false, enabled = m.printing == null)
         if (canCancel) Big("Cancelar esta ${typeName(t.type).lowercase()}", { m.go(Screen.CancelReason(t)) }, color = Red)
-    }) {
+    } }) {
         if (t.reversedBy != null) ErrorNote("Já foi cancelada.")
         Panel {
             t.items?.forEach { Pair("${it.quantity} × ${it.name}", money(it.total)) }
@@ -534,7 +534,7 @@ private fun Done(m: AppModel, t: Transaction) = Column(Modifier.fillMaxSize().ba
         m.error?.let { ErrorNote(it) }
     }
     if (m.internalIn > 0) Big("Imprimir cópia interna já", m::printInternalNow, color = Green, filled = false)
-    else Big("Imprimir de novo", { m.reprint(t) }, color = Green, filled = false, enabled = m.printing == null)
+    else if (m.canPrint) Big("Imprimir de novo", { m.reprint(t) }, color = Green, filled = false, enabled = m.printing == null)
     Big("Próximo cliente", m::home, color = Color(0xFF14532D), busy = m.busy)
 }
 
@@ -555,7 +555,7 @@ private fun MenuScreen(m: AppModel) {
         }
         if (!s.isSales) Big("Último fecho", m::lastClosing, color = m.color, filled = false, enabled = !m.busy)
         Big("O que fiz neste terminal", m::mine, color = m.color, filled = false, enabled = !m.busy)
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White).clickable(onClick = m::toggleInternalCopy).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (m.canPrint) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White).clickable(onClick = m::toggleInternalCopy).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             T("Imprimir cópia interna de vendas e devoluções", modifier = Modifier.weight(1f))
             Switch(m.internalCopy, { m.toggleInternalCopy() })
         }

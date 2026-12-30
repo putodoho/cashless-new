@@ -1,6 +1,7 @@
 package com.hidilson.doho.cashlessapp
 
 import android.os.Bundle
+import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -21,6 +22,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Vários operadores usam o mesmo aparelho: o telemóvel não pode guardar passwords nem o PIN do supervisor.
+        window.decorView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         nfc = NfcReader(this, model::onNfc)
         setContent {
             // Voltar nunca fecha a app nem interrompe uma operação.

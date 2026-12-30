@@ -18,7 +18,11 @@ class Printer(private val context: Context) {
     companion object {
         /** Os testes no aparelho desligam a impressora para não gastar papel. */
         @Volatile var enabled = true
+        private const val PKG = "recieptservice.com.recieptservice"
     }
+
+    /** Só os terminais com impressora têm este serviço. Num telemóvel, a app nunca fala em imprimir. */
+    val exists: Boolean = runCatching { context.packageManager.getPackageInfo(PKG, 0) }.isSuccess
 
     private val mutex = Mutex()
 
@@ -31,9 +35,8 @@ class Printer(private val context: Context) {
             override fun onServiceDisconnected(n: ComponentName?) {}
             override fun onNullBinding(n: ComponentName?) { ready.complete(null) }
         }
-        val pkg = "recieptservice.com.recieptservice"
         val bound = runCatching {
-            context.bindService(Intent().setClassName(pkg, "$pkg.service.PrinterService"), connection, Context.BIND_AUTO_CREATE)
+            context.bindService(Intent().setClassName(PKG, "$PKG.service.PrinterService"), connection, Context.BIND_AUTO_CREATE)
         }.getOrDefault(false)
         try {
             val service = if (bound) withTimeoutOrNull(4000) { ready.await() } else null

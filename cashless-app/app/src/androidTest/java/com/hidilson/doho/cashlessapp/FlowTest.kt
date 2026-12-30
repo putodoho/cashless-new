@@ -22,6 +22,10 @@ class FlowTest {
 
     @Before fun quiet() { Printer.enabled = false; rule.mainClock.autoAdvance = true }
 
+    /** Num telemóvel sem impressora não pode aparecer nada sobre impressão. */
+    private fun printer() = rule.activity.model.canPrint
+    private fun noPrintingOnPhone() { if (!printer()) for (x in listOf("mprimir", "impress", "Cópia interna")) rule.onAllNodesWithText(x, substring = true).assertCountEquals(0) }
+
     private fun see(text: String, ms: Long = 15000) = rule.waitUntil(ms) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
     /**
      * Toque real no centro do botão; exige que esteja activo e visível.
@@ -64,9 +68,9 @@ class FlowTest {
         nfc(arg("uid")); see("Cartão novo"); tap("500"); shot("r2-valor"); tap("Continuar")
         see("Como paga"); tap("Dinheiro"); shot("r3-metodo")
         Printer.enabled = true
-        tap("Já recebi"); see("Recarregado"); see("500,00 MZN"); shot("r4-feito"); see("Encoste o próximo"); Printer.enabled = false
+        tap("Já recebi"); see("Recarregado"); see("500,00 MZN"); shot("r4-feito"); noPrintingOnPhone(); see("Encoste o próximo"); Printer.enabled = false
         // O próximo cartão pode ser encostado sem tocar em nada.
-        nfc(arg("uid")); see("Movimentos e cancelar"); see("500,00 MZN"); shot("r5-cartao")
+        nfc(arg("uid")); see("Movimentos e cancelar"); see("500,00 MZN"); noPrintingOnPhone(); shot("r5-cartao")
 
         // Rede: a primeira resposta perde-se e a app repete sozinha. Só pode contar uma vez.
         tap("Recarregar"); keys("100"); tap("Continuar"); tap("M-Pesa")
@@ -96,13 +100,13 @@ class FlowTest {
         tap("Próximo cliente"); nfc(arg("uid")); tap("Recarregar"); tap("1000"); tap("Continuar"); tap("Dinheiro"); tap("Já recebi"); see("1 000,00 MZN")
 
         // Fecho. Dinheiro: 2000 + 500 + 50 − 50 − 540 + 1000 = 2960. M-Pesa: 100.
-        tap("Próximo cliente"); see("Encoste o cartão"); rule.onNodeWithContentDescription("Menu").press(); shot("c2-menu")
+        tap("Próximo cliente"); see("Encoste o cartão"); rule.onNodeWithContentDescription("Menu").press(); noPrintingOnPhone(); shot("c2-menu")
         tap("Fechar caixa"); see("Contar Dinheiro"); keys("2950"); rule.onNodeWithContentDescription("Vírgula").press(); keys("50"); see("2 950,50 MZN"); shot("c3-contar"); tap("Continuar")
         see("Contar M-Pesa"); keys("100"); tap("Saiu mais"); see("− 100,00"); tap("Saiu mais"); shot("c4-mpesa"); tap("Continuar")
         see("Confirme a contagem"); rule.onAllNodesWithText("2 960", substring = true).assertCountEquals(0); shot("c5-confirmar")
         Printer.enabled = true
         fault(99); tap("Fechar caixa"); see("Sem ligação", 60000); fault(0); tap("Fechar caixa")
-        see("Caixa fechada"); see("Falta 9,50 MZN"); see("2 960,00 MZN"); see("Imprimir de novo", 30000); shot("c6-fechada"); Printer.enabled = false
+        see("Caixa fechada"); see("Falta 9,50 MZN"); see("2 960,00 MZN"); if (printer()) see("Imprimir de novo", 30000) else noPrintingOnPhone(); shot("c6-fechada"); Printer.enabled = false
         tap("Nova caixa"); see("Quanto dinheiro tem")
         rule.onNodeWithContentDescription("Menu").press(); tap("Último fecho"); see("Falta 9,50 MZN"); tap("Sair"); see("Password")
     }
@@ -113,7 +117,7 @@ class FlowTest {
         nfc(arg("uid")); see("Saldo: 1 000,00"); product("Cerveja 2M"); product("Cerveja 2M"); product("Água"); shot("v2-produtos")
         tap("Ver pedido"); see("Cobrar 250,50"); shot("v3-pedido")
         Printer.enabled = true
-        tap("Cobrar"); see("Pago"); shot("v4-pago"); see("Cópia interna em"); see("Encoste o próximo", 20000); Printer.enabled = false
+        tap("Cobrar"); see("Pago"); shot("v4-pago"); if (printer()) see("Cópia interna em") else noPrintingOnPhone(); see("Encoste o próximo", 20000); Printer.enabled = false
         see("749,50 MZN")
 
         // Por número: com um dígito errado nem deixa continuar; acima do limite pede PIN.
@@ -126,7 +130,7 @@ class FlowTest {
 
         nfc(arg("uid")); product("Caipirinha"); see("Faltam 100,50"); tap("Ver pedido"); rule.onNode(hasText("Cobrar", substring = true) and hasClickAction()).assertIsNotEnabled(); shot("v7-falta")
         rule.onNodeWithContentDescription("Voltar").press(); tap("Movimentos"); see("Compra"); rule.onAllNodes(hasText("Compra") and hasClickAction()).onFirst().press()
-        see("Imprimir 2ª via"); rule.onAllNodesWithText("Cancelar esta", substring = true).assertCountEquals(0)
+        if (printer()) see("Imprimir 2ª via") else { see("Saldo depois"); noPrintingOnPhone() }; rule.onAllNodesWithText("Cancelar esta", substring = true).assertCountEquals(0)
         rule.onNodeWithContentDescription("Voltar").press(); rule.onNodeWithContentDescription("Voltar").press(); rule.onNodeWithContentDescription("Voltar").press()
         tap("Ler QR"); Thread.sleep(2500); shot("v8-qr"); tap("Ligar luz"); Thread.sleep(2000); shot("v9-luz"); rule.onNodeWithContentDescription("Voltar").press(); see("Encoste o cartão")
     }

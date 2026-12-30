@@ -73,6 +73,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private var key = newKey()
 
     // Impressão
+    val canPrint = printer.exists
     var printing by mutableStateOf<String?>(null); private set
     var printFailed by mutableStateOf(false); private set
     var internalIn by mutableIntStateOf(0); private set
@@ -409,6 +410,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun print(first: List<Line>, internal: List<Line>?) {
+        if (!canPrint) return
         val previous = printJob
         printJob = viewModelScope.launch {
             printNow.complete(Unit) // uma cópia ainda à espera imprime já
