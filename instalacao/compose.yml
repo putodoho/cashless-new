@@ -1,0 +1,67 @@
+# Cashless na VPS. As portas só existem dentro da máquina (127.0.0.1); quem recebe a internet é o Nginx.
+# Os limites de memória protegem os outros sites que vivem na mesma VPS.
+name: cashless
+
+x-registos: &registos
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: cashless
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?corra primeiro preparar.sh}
+      POSTGRES_DB: cashless
+    volumes:
+      - dados:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cashless -d cashless"]
+      interval: 10s
+      retries: 10
+    # O pg_dump e o encerramento precisam de tempo para não perder nada.
+    stop_grace_period: 1m
+    mem_limit: 384m
+    restart: unless-stopped
+    logging: *registos
+
+  api:
+    image: ghcr.io/putodoho/cashless-api:${VERSAO:-latest}
+    environment:
+      DATABASE_URL: postgres://cashless:${DB_PASSWORD}@db:5432/cashless?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?corra primeiro preparar.sh}
+      JWT_EXPIRATION_HOURS: "12"
+      PORT: "8089"
+      GIN_MODE: release
+      TZ: Africa/Maputo
+      ALLOWED_ORIGINS: https://cashless.eticketsmz.site
+      # A porta só é acessível a partir da própria VPS, por isso quem chega da rede do Docker é o Nginx.
+      TRUSTED_PROXIES: 172.16.0.0/12,192.168.0.0/16,10.0.0.0/8
+      ADMIN_USERNAME: admin
+      # Só conta no primeiro arranque, quando ainda não há utilizadores.
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    ports:
+      - "127.0.0.1:8110:8089"
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8089/api/v2/health"]
+      interval: 15s
+      retries: 5
+      start_period: 20s
+    # A API deixa terminar as operações em curso antes de parar.
+    stop_grace_period: 30s
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: *registos
+
+  painel:
+    image: ghcr.io/putodoho/cashless-painel:${VERSAO:-latest}
+    ports:
+      - "127.0.0.1:2510:2500"
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: *registos
+
+volumes:
+  dados:

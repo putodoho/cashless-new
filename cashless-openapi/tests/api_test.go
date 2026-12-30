@@ -53,7 +53,7 @@ func run(m *testing.M) int {
 		panic(err)
 	}
 	defer os.RemoveAll(dir)
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Version(embeddedpostgres.V14).
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Version(embeddedpostgres.V16).
 		Port(uint32(port)).RuntimePath(filepath.Join(dir, "run")).DataPath(filepath.Join(dir, "data")).
 		Encoding("UTF8").Locale("C").StartTimeout(time.Minute).Logger(nil))
 	if err := pg.Start(); err != nil {

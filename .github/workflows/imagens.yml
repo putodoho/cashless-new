@@ -1,0 +1,41 @@
+# Testa a API e publica as imagens prontas a instalar. A VPS só as descarrega: não compila nada.
+name: Imagens
+on:
+  push:
+    branches: [main]
+    paths: ['cashless-openapi/**', 'cashless-dashboard/**', '.github/workflows/imagens.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency: imagens
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: go vet ./... && go test ./...
+        working-directory: cashless-openapi
+
+  publicar:
+    needs: testes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      API: ghcr.io/${{ github.repository_owner }}/cashless-api
+      PAINEL: ghcr.io/${{ github.repository_owner }}/cashless-painel
+    steps:
+      - uses: actions/checkout@v7
+      - name: Entrar no registo de imagens
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Construir
+        run: |
+          docker build -t "$API:latest" -t "$API:${GITHUB_SHA::7}" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" cashless-openapi
+          docker build -t "$PAINEL:latest" -t "$PAINEL:${GITHUB_SHA::7}" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --build-arg NEXT_PUBLIC_API_URL=https://api.cashless.eticketsmz.site/api/v2 cashless-dashboard
+      - name: Publicar
+        run: docker push -a "$API" && docker push -a "$PAINEL"
