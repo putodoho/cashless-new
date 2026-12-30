@@ -38,4 +38,13 @@ jobs:
           docker build -t "$PAINEL:latest" -t "$PAINEL:${GITHUB_SHA::7}" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --build-arg NEXT_PUBLIC_API_URL=https://api.cashless.eticketsmz.site/api/v2 cashless-dashboard
       - name: Publicar
-        run: docker push -a "$API" && docker push -a "$PAINEL"
+        # O registo às vezes interrompe o envio; repetir é seguro, só envia o que falta.
+        run: |
+          for imagem in "$API" "$PAINEL"; do
+            for tentativa in 1 2 3; do
+              docker push -a "$imagem" && continue 2
+              sleep 15
+            done
+            echo "::error::Não consegui publicar $imagem"
+            exit 1
+          done
