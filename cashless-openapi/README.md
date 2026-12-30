@@ -30,13 +30,13 @@ A base de dados tem de ser nova. O servidor recusa arrancar sobre a estrutura an
 | `organizer` | Gerir os seus eventos, bares, produtos, preços e vendedores |
 | `organizer_viewer` | Só consultar os dados do seu organizador |
 
-Um utilizador com `organizer_id` nunca vê nem altera dados de outro organizador. Taxas, limites,
-comissão, métodos de pagamento, terminais e cartões são só da Etickets.
+Um utilizador com `organizer_id` nunca vê nem altera dados de outro organizador. A comissão, os
+terminais novos e os cartões são sempre da Etickets; taxas, limites e métodos também, excepto em gestão própria.
 
 ## O que o organizador vê
 
-Só vendas. Recargas, devoluções, carteiras e dinheiro por método são da Etickets e nunca saem da API para um
-organizador (`seesMoney`). As taxas de devolução e o saldo que ninguém levanta no prazo também ficam para a Etickets.
+Normalmente, só vendas. Recargas, devoluções, carteiras e dinheiro por método são da Etickets e nunca saem da API para um
+organizador (`seesMoney`), excepto nos eventos em gestão própria. As taxas de devolução e o saldo que ninguém levanta no prazo também ficam para a Etickets.
 `GET /events/:id/sales` detalha as vendas por hora, bar, produto e vendedor (filtros `bar_id`, `seller_id`, `from`, `to`).
 
 ## Livre passe
@@ -48,6 +48,22 @@ e os métodos de pagamento acordados. A partir daí:
 
 Fechar eventos, terminais de recarga, códigos de activação e caixas continuam na Etickets. Retirar o passe não
 muda os eventos já abertos.
+
+## Gestão própria
+
+Para quem paga uma taxa anual e faz as recargas por conta própria. Define-se no mesmo sítio que o livre passe, que
+inclui (`self_managed` e `plan_until`, o fim da anuidade). Nos eventos que abrir com este plano, o organizador:
+- cria os seus operadores de recarga e supervisores, e gere as caixas deles;
+- põe os terminais de recarga que lhe foram entregues nos seus eventos e gera os códigos de activação;
+- define taxas de devolução, limites e métodos de pagamento, e fecha o evento;
+- vê todo o dinheiro e fica com as taxas e o saldo não levantado. A comissão continua a ser definida pela Etickets.
+
+O evento guarda o plano com que abriu (`events.self_managed`) e já não muda. Num evento em gestão própria só opera a
+equipa do organizador; nos outros, só a da Etickets (`RequireTeam`), incluindo o supervisor que aprova cancelamentos.
+Os cartões são comuns: o saldo é sempre por evento.
+
+Depois de `plan_until` não se abrem eventos novos; os abertos continuam até ao fim das devoluções. A gestão própria
+não pode ser retirada enquanto houver eventos abertos ou no prazo de devolução.
 
 ## Caixa dos operadores de recarga
 

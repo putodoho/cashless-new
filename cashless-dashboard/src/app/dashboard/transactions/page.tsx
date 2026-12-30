@@ -18,8 +18,8 @@ export default function TransactionsPage() {
 }
 
 function Transactions() {
-  // Um organizador só recebe compras e os seus cancelamentos.
-  const mine = !!useUser().organizer_id;
+  // Sem recargas suas, um organizador só recebe compras e os seus cancelamentos.
+  const mine = !useUser().sees_money;
   // Chega aqui a partir de uma caixa: mostra só os movimentos dela.
   const cash = useSearchParams().get('cash');
   const owners = useOwners();

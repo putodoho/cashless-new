@@ -1,9 +1,11 @@
 export type Role = 'admin' | 'supervisor' | 'recharge_operator' | 'seller' | 'organizer' | 'organizer_viewer';
 
-export interface User { id: string; organizer_id: string | null; username: string; name: string; role: Role; active: boolean; free_pass?: boolean }
+export interface User { id: string; organizer_id: string | null; username: string; name: string; role: Role; active: boolean }
+/** Quem está a usar o painel, com o plano do seu organizador. */
+export interface Me extends User { free_pass: boolean; self_managed: boolean; plan_until: string | null; sees_money: boolean }
 export type FeeType = 'percent' | 'fixed';
 export interface Organizer {
-  id: string; name: string; active: boolean; free_pass: boolean; commission_bp: number; refund_window_hours: number;
+  id: string; name: string; active: boolean; free_pass: boolean; self_managed: boolean; plan_until: string | null; commission_bp: number; refund_window_hours: number;
   fee_during_type: FeeType; fee_during_value: number; fee_after_type: FeeType; fee_after_value: number;
   payment_methods: EventMethod[] | null;
 }
@@ -11,6 +13,8 @@ export interface Event {
   id: string; organizer_id: string; name: string; starts_at: string; ends_at: string;
   status: 'draft' | 'submitted' | 'active' | 'closed'; closed_at: string | null;
   review_note: string; commission_bp: number;
+  /** Plano com que abriu: as recargas e o dinheiro são do organizador. */
+  self_managed: boolean;
   max_recharge_cents: number; refund_window_hours: number;
   fee_during_type: FeeType; fee_during_value: number; fee_after_type: FeeType; fee_after_value: number;
   pin_threshold_cents: number; no_pin_daily_limit_cents: number;
@@ -43,7 +47,7 @@ export interface CashSession {
 export interface CashOperator { id: string; name: string; sessions: number; open: number; missing_cents: number; extra_cents: number }
 export interface CashList { cash_sessions: CashSession[]; total: number; operators: CashOperator[] }
 export interface Group { id: string; name: string; count: number; amount_cents: number }
-/** Recargas, carteiras e dinheiro só chegam à Etickets; um organizador recebe só as vendas. */
+/** Recargas, carteiras e dinheiro só chegam a quem faz as recargas do evento: a Etickets ou, em gestão própria, também o organizador. */
 export interface MoneySummary {
   recharges_cents: number; refund_paid_cents: number; refund_fees_cents: number; reversed_recharges_cents: number;
   wallets_cents: number; expired_cents: number; difference_cents: number; wallets_with_difference: number;

@@ -138,10 +138,55 @@ func (h *Handler) sendCash(c *gin.Context, id uuid.UUID, err error) {
 	send(c, 200, r, err)
 }
 
-// ── No painel, só Etickets ──
+// ── No painel ──
+
+// ownCash limita às caixas que o utilizador pode ver: todas para a Etickets; para um
+// organizador, só as dos seus eventos em gestão própria. As consultas têm "events e".
+func ownCash(c *gin.Context, q *gorm.DB) *gorm.DB {
+	if isOrganizer(c) {
+		q = own(c, q, "e.organizer_id").Where("e.self_managed")
+	}
+	return q
+}
+
+// CashAccess recusa os organizadores que nunca tiveram recargas suas.
+func (h *Handler) CashAccess(c *gin.Context) {
+	if u := middleware.User(c); u.OrganizerID != nil {
+		var o models.Organizer
+		err := h.DB.First(&o, "id = ?", *u.OrganizerID).Error
+		if err == nil {
+			var ok bool
+			if ok, err = hasOwnMoney(h.DB, o); err == nil && !ok {
+				err = bad(403, "forbidden", "as recargas dos seus eventos são da Etickets")
+			}
+		}
+		if err != nil {
+			respondError(c, err)
+			c.Abort()
+		}
+	}
+}
+
+// panelCash lê o id da caixa e confirma que é uma das suas. O evento de uma caixa e o plano
+// de um evento aberto nunca mudam, por isso basta verificar uma vez.
+func (h *Handler) panelCash(c *gin.Context) (uuid.UUID, bool) {
+	id, ok := paramID(c, "id")
+	if !ok {
+		return id, false
+	}
+	var n int64
+	err := ownCash(c, h.DB.Table("cash_sessions s").Joins("JOIN events e ON e.id = s.event_id")).Where("s.id = ?", id).Count(&n).Error
+	if err == nil && n == 0 {
+		err = bad(404, "cash_not_found", "caixa não encontrada")
+	}
+	if err != nil {
+		respondError(c, err)
+	}
+	return id, err == nil
+}
 
 func (h *Handler) ListCash(c *gin.Context) {
-	q := h.DB.Table(cashFrom)
+	q := ownCash(c, h.DB.Table(cashFrom))
 	var err error
 	for param, column := range map[string]string{"event_id": "s.event_id", "organizer_id": "e.organizer_id", "operator_id": "s.operator_id"} {
 		if err == nil {
@@ -185,7 +230,7 @@ func (h *Handler) ListCash(c *gin.Context) {
 }
 
 func (h *Handler) GetCash(c *gin.Context) {
-	if id, ok := paramID(c, "id"); ok {
+	if id, ok := h.panelCash(c); ok {
 		h.sendCash(c, id, nil)
 	}
 }
@@ -196,7 +241,7 @@ func (h *Handler) CloseCash(c *gin.Context) {
 		Counts []services.CashCount `json:"counts" binding:"required,max=50,dive"`
 		Note   string               `json:"note" binding:"required,max=300"`
 	}
-	id, ok := paramID(c, "id")
+	id, ok := h.panelCash(c)
 	if ok && bind(c, &in) {
 		h.sendCash(c, id, h.Money.CloseCash(middleware.User(c), nil, id, in.Counts, in.Note))
 	}
@@ -207,7 +252,7 @@ func (h *Handler) ReviewCash(c *gin.Context) {
 	var in struct {
 		Note string `json:"note" binding:"required,max=300"`
 	}
-	id, ok := paramID(c, "id")
+	id, ok := h.panelCash(c)
 	if !ok || !bind(c, &in) {
 		return
 	}

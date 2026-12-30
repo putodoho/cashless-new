@@ -19,7 +19,9 @@ export default function EventsPage() {
   const me = useUser();
   const admin = me.role === 'admin';
   const manage = canManage(me);
-  const pass = !!me.free_pass;
+  const pass = me.free_pass;
+  // Em gestão própria, o organizador trata do dinheiro dos eventos que abriu com esse plano.
+  const runs = (e: Event) => admin || (me.role === 'organizer' && me.self_managed && e.self_managed);
   const load = useApi<{ events: Event[] }>('/events');
   const orgs = useApi<{ organizers: Organizer[] }>(admin ? '/organizers' : null);
   const [action, setAction] = useState<Action>();
@@ -28,11 +30,11 @@ export default function EventsPage() {
 
   return (
     <>
-      <PageHeader title="Eventos" text={pass ? 'Os eventos que criar ficam logo activos. Associe-lhes bares, produtos, vendedores e terminais.' : manage && !admin ? 'Crie o evento, associe-lhe bares, produtos e vendedores, e envie-o para aprovação.' : undefined}>{manage && <Button onClick={() => setAction({ kind: 'new' })}><Plus className="h-4 w-4" />Novo evento</Button>}</PageHeader>
+      <PageHeader title="Eventos" text={me.self_managed && pass ? 'Os eventos que criar ficam logo activos. As recargas, devoluções e o fecho são feitos por si.' : pass ? 'Os eventos que criar ficam logo activos. Associe-lhes bares, produtos, vendedores e terminais.' : manage && !admin ? 'Crie o evento, associe-lhe bares, produtos e vendedores, e envie-o para aprovação.' : undefined}>{manage && <Button onClick={() => setAction({ kind: 'new' })}><Plus className="h-4 w-4" />Novo evento</Button>}</PageHeader>
       <Table rows={load.data?.events} load={load} id={(e) => e.id} empty="Ainda não há eventos." cols={[
         { head: 'Evento', cell: (e) => (
           <>
-            <span className="font-medium">{e.name}</span>
+            <span className="font-medium">{e.name}</span>{admin && e.self_managed && <> <Badge tone="green">Gestão própria</Badge></>}
             {e.status === 'draft' && e.review_note && <p className="mt-1 max-w-xs text-sm text-red-800">Devolvido pela Etickets: {e.review_note}</p>}
           </>
         ) },
@@ -45,17 +47,17 @@ export default function EventsPage() {
           <div className="flex flex-wrap justify-end gap-x-3">
             {(admin || e.status === 'draft' || (pass && e.status !== 'closed')) && <LinkButton onClick={() => setAction({ kind: 'edit', event: e })}>Editar</LinkButton>}
             {!admin && !pass && e.status === 'draft' && <LinkButton onClick={() => setAction({ kind: 'submit', event: e })}>Enviar para aprovação</LinkButton>}
-            {admin && <LinkButton onClick={() => setAction({ kind: 'methods', event: e })}>Pagamentos</LinkButton>}
-            {admin && e.status !== 'closed' && <Link href={`/dashboard/terminals?event=${e.id}`} className="flex min-h-8 items-center px-1 font-medium text-blue-700 hover:underline">Terminais</Link>}
+            {runs(e) && (admin || e.status !== 'closed') && <LinkButton onClick={() => setAction({ kind: 'methods', event: e })}>Pagamentos</LinkButton>}
+            {runs(e) && e.status !== 'closed' && <Link href={`/dashboard/terminals?event=${e.id}`} className="flex min-h-8 items-center px-1 font-medium text-blue-700 hover:underline">Terminais</Link>}
             {admin && e.status === 'submitted' && <LinkButton onClick={() => setAction({ kind: 'return', event: e })}>Devolver</LinkButton>}
             {admin && pending(e) && <LinkButton onClick={() => setAction({ kind: 'activate', event: e })}>{e.status === 'submitted' ? 'Rever e aprovar' : 'Activar'}</LinkButton>}
             {pass && pending(e) && <LinkButton onClick={() => setAction({ kind: 'open', event: e })}>Activar</LinkButton>}
-            {admin && e.status === 'active' && <LinkButton onClick={() => setAction({ kind: 'close', event: e })}>Fechar evento</LinkButton>}
+            {runs(e) && e.status === 'active' && <LinkButton onClick={() => setAction({ kind: 'close', event: e })}>Fechar evento</LinkButton>}
           </div>
         ) }] : []),
       ]} />
-      {action?.kind === 'new' && <EventForm admin={admin} pass={pass} organizers={orgs.data?.organizers ?? []} onClose={close} onSaved={load.reload} />}
-      {action?.kind === 'edit' && <EventForm admin={admin} pass={pass} event={action.event} organizers={[]} onClose={close} onSaved={load.reload} />}
+      {action?.kind === 'new' && <EventForm admin={admin} pass={pass} own={me.self_managed} organizers={orgs.data?.organizers ?? []} onClose={close} onSaved={load.reload} />}
+      {action?.kind === 'edit' && <EventForm admin={admin} pass={pass} own={false} event={action.event} organizers={[]} onClose={close} onSaved={load.reload} />}
       {action?.kind === 'methods' && <Methods event={action.event} onClose={close} />}
       {action?.kind === 'activate' && (
         <Approve event={action.event} onClose={close} onSaved={load.reload} />
@@ -145,7 +147,9 @@ function Approve({ event: e, onClose, onSaved }: { event: Event; onClose: () => 
   );
 }
 
-function EventForm({ admin, pass, event: e, organizers, onClose, onSaved }: { admin: boolean; pass: boolean; event?: Event; organizers: Organizer[]; onClose: () => void; onSaved: () => void }) {
+function EventForm({ admin, pass, own, event: e, organizers, onClose, onSaved }: { admin: boolean; pass: boolean; own: boolean; event?: Event; organizers: Organizer[]; onClose: () => void; onSaved: () => void }) {
+  // A comissão é sempre da Etickets; taxas e limites são de quem faz as recargas.
+  const terms = admin || !!e?.self_managed;
   return (
     <FormModal title={e ? `Editar ${e.name}` : 'Novo evento'} onClose={onClose} onSubmit={async (f) => {
       const text = (k: string) => String(f.get(k));
@@ -155,7 +159,7 @@ function EventForm({ admin, pass, event: e, organizers, onClose, onSaved }: { ad
         ends_at: new Date(text('ends_at')).toISOString(),
       };
       if (basic.ends_at <= basic.starts_at) throw new Error('O fim deve ser depois do início.');
-      if (!admin) {
+      if (!terms) {
         await (e ? api('PATCH', `/events/${e.id}`, basic) : api('POST', '/events', basic));
         return onSaved();
       }
@@ -183,10 +187,10 @@ function EventForm({ admin, pass, event: e, organizers, onClose, onSaved }: { ad
         <Field label="Início" name="starts_at" type="datetime-local" defaultValue={e && toLocalInput(e.starts_at)} required />
         <Field label="Fim previsto" name="ends_at" type="datetime-local" defaultValue={e && toLocalInput(e.ends_at)} required />
       </div>
-      {!admin && <p className="text-sm text-gray-700">{pass ? (e ? 'As taxas e a comissão são as acordadas com a Etickets.' : 'O evento fica activo assim que guardar, com as taxas e a comissão acordadas com a Etickets.') : 'As taxas, os limites e a comissão são definidos pela Etickets na aprovação.'}</p>}
-      {admin && (
+      {!terms && <p className="text-sm text-gray-700">{own ? 'O evento fica activo assim que guardar, com as suas taxas e métodos de pagamento habituais. Depois pode mudá-los em Editar e Pagamentos.' : pass ? (e ? 'As taxas e a comissão são as acordadas com a Etickets.' : 'O evento fica activo assim que guardar, com as taxas e a comissão acordadas com a Etickets.') : 'As taxas, os limites e a comissão são definidos pela Etickets na aprovação.'}</p>}
+      {terms && (
         <>
-          <Field label="Comissão da Etickets sobre as vendas (%)" name="commission" inputMode="decimal" defaultValue={fromCents(e?.commission_bp ?? 0)} disabled={e?.status === 'closed'} required />
+          {admin && <Field label="Comissão da Etickets sobre as vendas (%)" name="commission" inputMode="decimal" defaultValue={fromCents(e?.commission_bp ?? 0)} disabled={e?.status === 'closed'} required />}
           <h3 className="border-t border-gray-200 pt-4 font-semibold">Devoluções</h3>
           <FeeFields value={e} />
           <h3 className="border-t border-gray-200 pt-4 font-semibold">Limites de segurança</h3>

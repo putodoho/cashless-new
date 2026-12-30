@@ -136,6 +136,28 @@ func lockEvent(tx *gorm.DB, id *uuid.UUID) (*models.Event, error) {
 	return &e, nil
 }
 
+// RequireTeam impede que a equipa de um mexa no dinheiro de outro: num evento de gestão
+// própria só opera a equipa do organizador; nos restantes, só a da Etickets.
+func RequireTeam(u models.User, e *models.Event) error {
+	if e.SelfManaged {
+		if u.OrganizerID == nil || *u.OrganizerID != e.OrganizerID {
+			return fail(403, "wrong_team", "as recargas deste evento são feitas pela equipa do organizador")
+		}
+	} else if u.OrganizerID != nil {
+		return fail(403, "wrong_team", "as recargas deste evento são feitas pela equipa da Etickets")
+	}
+	return nil
+}
+
+// lockTeamEvent é lockEvent para operações de recarga, que exigem a equipa certa.
+func lockTeamEvent(tx *gorm.DB, a Actor) (*models.Event, error) {
+	e, err := lockEvent(tx, a.Terminal.EventID)
+	if err == nil {
+		err = RequireTeam(a.User, e)
+	}
+	return e, err
+}
+
 func requireActive(e *models.Event) error {
 	if e.Status != models.EventActive {
 		return fail(409, "event_not_active", "o evento não está activo")
@@ -218,7 +240,7 @@ func (m Money) Recharge(a Actor, in RechargeInput) (*models.Transaction, error) 
 	}
 	in.Reference = strings.TrimSpace(in.Reference)
 	return m.run(a, in.IdempotencyKey, requestHash("recharge", in), func(tx *gorm.DB) (*models.Transaction, error) {
-		event, err := lockEvent(tx, a.Terminal.EventID)
+		event, err := lockTeamEvent(tx, a)
 		if err != nil {
 			return nil, err
 		}
@@ -452,7 +474,7 @@ func (m Money) QuoteRefund(a Actor, ref CardRef) (*RefundQuote, error) {
 	}
 	var q *RefundQuote
 	err = m.DB.Transaction(func(tx *gorm.DB) error {
-		event, err := lockEvent(tx, a.Terminal.EventID)
+		event, err := lockTeamEvent(tx, a)
 		if err != nil {
 			return err
 		}
@@ -476,7 +498,7 @@ func (m Money) Refund(a Actor, in RefundInput) (*models.Transaction, error) {
 	}
 	in.Reference = strings.TrimSpace(in.Reference)
 	return m.run(a, in.IdempotencyKey, requestHash("refund", in), func(tx *gorm.DB) (*models.Transaction, error) {
-		event, err := lockEvent(tx, a.Terminal.EventID)
+		event, err := lockTeamEvent(tx, a)
 		if err != nil {
 			return nil, err
 		}
@@ -540,7 +562,9 @@ func (m Money) Reverse(a Actor, txID uuid.UUID, in ReverseInput) (*models.Transa
 		approver = &a.User.ID
 	} else if in.SupervisorPIN != "" {
 		var s models.User
-		err := m.DB.First(&s, "lower(username) = lower(?) AND role = ? AND active", in.SupervisorUsername, models.RoleSuper).Error
+		// Só um supervisor da mesma equipa pode aprovar.
+		err := m.DB.Where("organizer_id IS NOT DISTINCT FROM ?", a.User.OrganizerID).
+			First(&s, "lower(username) = lower(?) AND role = ? AND active", in.SupervisorUsername, models.RoleSuper).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, fail(403, "pin_wrong", "supervisor ou PIN incorrecto")
 		}
@@ -554,7 +578,7 @@ func (m Money) Reverse(a Actor, txID uuid.UUID, in ReverseInput) (*models.Transa
 	}
 
 	return m.run(a, in.IdempotencyKey, hash, func(tx *gorm.DB) (*models.Transaction, error) {
-		event, err := lockEvent(tx, a.Terminal.EventID)
+		event, err := lockTeamEvent(tx, a)
 		if err != nil {
 			return nil, err
 		}

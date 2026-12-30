@@ -16,6 +16,8 @@ export default function SettlementPage() {
   const [now] = useState(() => new Date().toISOString());
   const e = r?.event;
   const closed = e?.status === 'closed';
+  // Em gestão própria o dinheiro está com o organizador: é ele que paga a comissão, se houver.
+  const own = e?.self_managed;
 
   // O nome do ficheiro PDF vem do título da página.
   useEffect(() => {
@@ -41,7 +43,7 @@ export default function SettlementPage() {
             <h1 className="mt-1 text-2xl font-bold">Acerto de contas</h1>
           </header>
           <dl className="mb-8 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm">
-            {[['Organizador', r.organizer_name], ['Evento', e.name], ['Início', date(e.starts_at)], ['Fecho', date(e.closed_at)], ['Referência', e.id.slice(0, 8).toUpperCase()]].map(([k, v]) => (
+            {[['Organizador', r.organizer_name], ['Evento', e.name], ['Início', date(e.starts_at)], ['Fecho', date(e.closed_at)], ...(own ? [['Plano', 'Gestão própria']] : []), ['Referência', e.id.slice(0, 8).toUpperCase()]].map(([k, v]) => (
               <div key={k} className="contents"><dt className="text-gray-600">{k}</dt><dd className="font-medium">{v}</dd></div>
             ))}
           </dl>
@@ -55,9 +57,12 @@ export default function SettlementPage() {
           <section className="break-inside-avoid">
             <dl className="ml-auto max-w-md space-y-2 text-sm">
               <Line label="Total das vendas" value={money(r.summary.sales_cents)} />
-              <Line label={`Comissão da Etickets (${percent(e.commission_bp)})`} value={`− ${money(r.summary.commission_cents)}`} />
-              <div className="border-t-2 border-gray-900 pt-2 text-lg font-bold"><Line label="A pagar ao organizador" value={money(r.summary.organizer_cents)} /></div>
+              <Line label={`Comissão da Etickets (${percent(e.commission_bp)})`} value={`${own ? '' : '− '}${money(r.summary.commission_cents)}`} />
+              <div className="border-t-2 border-gray-900 pt-2 text-lg font-bold">{own
+                ? <Line label="A pagar à Etickets" value={money(r.summary.commission_cents)} />
+                : <Line label="A pagar ao organizador" value={money(r.summary.organizer_cents)} />}</div>
             </dl>
+            {own && <p className="mt-4 text-sm">As recargas e devoluções deste evento foram feitas pelo organizador, que já tem o dinheiro das vendas.{!r.summary.commission_cents && ' Não há valores a acertar com a Etickets.'}</p>}
             <p className="mt-4 text-xs text-gray-600">O total já não inclui as vendas canceladas{r.summary.reversed_sales_cents ? ` (${money(r.summary.reversed_sales_cents)})` : ''}. Documento gerado em {date(now)}.</p>
             <div className="mt-20 grid grid-cols-2 gap-12 text-sm">
               {['Pela Etickets', `Por ${r.organizer_name}`].map((x) => <div key={x} className="border-t border-gray-900 pt-2">{x}<p className="mt-4 text-gray-600">Data: ____ / ____ / ______</p></div>)}

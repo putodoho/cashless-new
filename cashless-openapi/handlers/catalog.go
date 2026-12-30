@@ -72,13 +72,13 @@ func (in eventInput) fields() map[string]any {
 	return f
 }
 
-// allowed impede um organizador de mexer em taxas, limites e comissão.
-func (in eventInput) allowed(c *gin.Context) error {
+// allowed impede um organizador de mexer na comissão e, sem gestão própria, nas taxas e limites.
+func (in eventInput) allowed(c *gin.Context, selfManaged bool) error {
 	if !isOrganizer(c) {
 		return nil
 	}
 	for k := range in.fields() {
-		if k != "name" && k != "starts_at" && k != "ends_at" {
+		if k == "commission_bp" || (!selfManaged && k != "name" && k != "starts_at" && k != "ends_at") {
 			return bad(403, "forbidden", "taxas, limites e comissão são definidos pela Etickets")
 		}
 	}
@@ -103,9 +103,6 @@ func (h *Handler) CreateEvent(c *gin.Context) {
 		return
 	}
 	org, err := ownerOf(c, in.OrganizerID)
-	if err == nil {
-		err = in.allowed(c)
-	}
 	if err != nil {
 		respondError(c, err)
 		return
@@ -121,13 +118,13 @@ func (h *Handler) CreateEvent(c *gin.Context) {
 		PinThresholdCents: 50000, NoPinDailyLimitCents: 100000,
 		CancelApprovalCents: 100000, CancelApprovalMinutes: 15}
 	err = h.change(c, "event.created", func() string { return e.ID.String() }, in.fields(), func(tx *gorm.DB) error {
+		if err := checkPlan(tx, c, e.StartsAt); err != nil {
+			return err
+		}
 		if err := tx.Create(&e).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&models.Event{}).Where("id = ?", e.ID).Updates(in.fields()).Error; err != nil {
-			return err
-		}
-		// Com livre passe, o evento nasce aberto.
+		// Com livre passe, o evento nasce aberto, com as condições acordadas.
 		pass, err := hasPass(tx, c)
 		if err == nil && pass {
 			err = openWithPass(tx, c, e.ID)
@@ -135,7 +132,19 @@ func (h *Handler) CreateEvent(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		return tx.First(&e, "id = ?", e.ID).Error
+		// Só depois se aplica o que foi pedido: em gestão própria, as taxas são escolhidas por ele.
+		if err := tx.First(&e, "id = ?", e.ID).Error; err != nil {
+			return err
+		}
+		if err := in.allowed(c, e.SelfManaged); err != nil {
+			return err
+		}
+		if err := tx.Model(&models.Event{}).Where("id = ?", e.ID).Updates(in.fields()).Error; err != nil {
+			return err
+		}
+		id := e.ID
+		e = models.Event{}
+		return tx.First(&e, "id = ?", id).Error
 	})
 	send(c, 201, e, err)
 }
@@ -145,11 +154,15 @@ func (h *Handler) UpdateEvent(c *gin.Context) {
 	if !bind(c, &in) {
 		return
 	}
-	if err := in.allowed(c); err != nil {
-		respondError(c, err)
-		return
-	}
 	update(h, c, "event.updated", in.fields(), func(tx *gorm.DB, e models.Event) error {
+		if err := in.allowed(c, e.SelfManaged); err != nil {
+			return err
+		}
+		if in.StartsAt != nil && in.StartsAt.After(e.StartsAt) { // adiar conta como evento novo
+			if err := checkPlan(tx, c, *in.StartsAt); err != nil {
+				return err
+			}
+		}
 		if isOrganizer(c) && e.Status != models.EventDraft {
 			pass, err := hasPass(tx, c)
 			if err != nil {
@@ -243,7 +256,12 @@ func (h *Handler) ActivateEvent(c *gin.Context) {
 	}
 	f := map[string]any{"review_note": ""}
 	set(f, "commission_bp", in.CommissionBP)
-	h.moveEvent(c, []string{models.EventDraft, models.EventSubmitted}, models.EventActive, f, nil)
+	// O evento guarda o plano que o organizador tem neste momento.
+	f["self_managed"] = gorm.Expr("(SELECT o.self_managed FROM organizers o WHERE o.id = events.organizer_id)")
+	h.moveEvent(c, []string{models.EventDraft, models.EventSubmitted}, models.EventActive, f, func(tx *gorm.DB, e models.Event) error {
+		_, err := lockOrganizer(tx, e.OrganizerID)
+		return err
+	})
 }
 
 func (h *Handler) activateWithPass(c *gin.Context, triesCommission bool) {
@@ -265,6 +283,9 @@ func (h *Handler) activateWithPass(c *gin.Context, triesCommission bool) {
 		if e.Status != models.EventDraft && e.Status != models.EventSubmitted {
 			return bad(409, "invalid_state", "o evento está no estado "+e.Status)
 		}
+		if err := checkPlan(tx, c, e.StartsAt); err != nil {
+			return err
+		}
 		if err := openWithPass(tx, c, id); err != nil {
 			return err
 		}
@@ -274,8 +295,23 @@ func (h *Handler) activateWithPass(c *gin.Context, triesCommission bool) {
 	send(c, 200, e, err)
 }
 
+// CloseEvent termina as vendas e começa a contar o prazo de devolução. Fecha quem
+// responde pelas devoluções: a Etickets ou, em gestão própria, o organizador.
 func (h *Handler) CloseEvent(c *gin.Context) {
-	h.moveEvent(c, []string{models.EventActive}, models.EventClosed, map[string]any{"closed_at": gorm.Expr("clock_timestamp()")}, nil)
+	if err := needOwnPlan(h.DB, c); err != nil {
+		respondError(c, err)
+		return
+	}
+	h.moveEvent(c, []string{models.EventActive}, models.EventClosed, map[string]any{"closed_at": gorm.Expr("clock_timestamp()")},
+		func(tx *gorm.DB, e models.Event) error { return needSelfManaged(c, e) })
+}
+
+// needSelfManaged impede um organizador de gerir o dinheiro de um evento que abriu com a Etickets.
+func needSelfManaged(c *gin.Context, e models.Event) error {
+	if isOrganizer(c) && !e.SelfManaged {
+		return bad(403, "forbidden", "neste evento as recargas e o fecho são da Etickets")
+	}
+	return nil
 }
 
 // ── Produtos ──
@@ -593,13 +629,20 @@ func (h *Handler) SetEventMethods(c *gin.Context) {
 	var in struct {
 		Methods []models.EventPaymentMethod `json:"payment_methods" binding:"required"`
 	}
+	if err := needOwnPlan(h.DB, c); err != nil {
+		respondError(c, err)
+		return
+	}
 	id, ok := paramID(c, "id")
 	if !ok || !bind(c, &in) {
 		return
 	}
 	err := h.change(c, "event.payment_methods", id.String, in, func(tx *gorm.DB) error {
 		var e models.Event
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&e, "id = ?", id).Error; err != nil {
+		if err := own(c, tx, "organizer_id").Clauses(clause.Locking{Strength: "UPDATE"}).First(&e, "id = ?", id).Error; err != nil {
+			return err
+		}
+		if err := needSelfManaged(c, e); err != nil {
 			return err
 		}
 		if err := tx.Exec("DELETE FROM event_payment_methods WHERE event_id = ?", id).Error; err != nil {

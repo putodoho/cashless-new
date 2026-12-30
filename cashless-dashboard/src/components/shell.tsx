@@ -1,8 +1,8 @@
 'use client';
 
 import { useApi, session } from '@/lib/api';
-import { ROLES } from '@/lib/format';
-import type { Role, User } from '@/lib/types';
+import { day, planState, ROLES } from '@/lib/format';
+import type { Me, Role, User } from '@/lib/types';
 import {
   ArrowLeftRight, Banknote, BarChart3, Building2, Calendar, CreditCard, KeyRound, LayoutDashboard,
   LogOut, Menu, Package, ScrollText, Smartphone, Store, Users, Wallet, X,
@@ -12,7 +12,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Button, ErrorBox } from './ui';
 
-const UserContext = createContext<User | null>(null);
+const UserContext = createContext<Me | null>(null);
 export function useUser() {
   const user = useContext(UserContext);
   if (!user) throw new Error('useUser fora do painel');
@@ -24,18 +24,17 @@ export const canManage = (u: User) => u.role === 'admin' || u.role === 'organize
 
 const viewers: Role[] = ['admin', 'supervisor', 'organizer', 'organizer_viewer'];
 const managers: Role[] = ['admin', 'organizer'];
-const etickets: Role[] = ['admin', 'supervisor'];
 const admin: Role[] = ['admin'];
-const menu = [
+const menu: { href: string; title: string; icon: typeof Menu; roles: Role[]; only?: (u: Me) => boolean }[] = [
   { href: '/dashboard', title: 'Resumo', icon: LayoutDashboard, roles: viewers },
   { href: '/dashboard/events', title: 'Eventos', icon: Calendar, roles: viewers },
   { href: '/dashboard/reports', title: 'Relatórios', icon: BarChart3, roles: viewers },
   { href: '/dashboard/transactions', title: 'Transacções', icon: ArrowLeftRight, roles: viewers },
-  { href: '/dashboard/cash', title: 'Caixas', icon: Wallet, roles: etickets },
+  { href: '/dashboard/cash', title: 'Caixas', icon: Wallet, roles: viewers, only: (u) => u.sees_money },
   { href: '/dashboard/bars', title: 'Bares', icon: Store, roles: viewers },
   { href: '/dashboard/products', title: 'Produtos', icon: Package, roles: viewers },
   { href: '/dashboard/cards', title: 'Cartões', icon: CreditCard, roles: admin },
-  { href: '/dashboard/terminals', title: 'Terminais', icon: Smartphone, roles: admin },
+  { href: '/dashboard/terminals', title: 'Terminais', icon: Smartphone, roles: managers, only: (u) => u.role === 'admin' || u.self_managed },
   { href: '/dashboard/users', title: 'Utilizadores', icon: Users, roles: managers },
   { href: '/dashboard/organizers', title: 'Organizadores', icon: Building2, roles: admin },
   { href: '/dashboard/payment-methods', title: 'Pagamentos', icon: Banknote, roles: admin },
@@ -43,12 +42,29 @@ const menu = [
   { href: '/dashboard/account', title: 'A minha conta', icon: KeyRound, roles: viewers },
 ];
 
+const allowed = (m: (typeof menu)[number], u: Me) => m.roles.includes(u.role) && (!m.only || m.only(u));
+
+/** Lembra o organizador de renovar a anuidade antes de precisar de um evento novo. */
+function PlanNotice({ user: u }: { user: Me }) {
+  const [now] = useState(() => Date.now());
+  if (u.role !== 'organizer' || !u.self_managed || !u.plan_until) return null;
+  const state = planState(u.plan_until, now);
+  if (state === 'ok') return null;
+  return (
+    <p role="status" className={`mb-6 rounded-lg border p-4 text-sm print:hidden ${state === 'expired' ? 'border-red-200 bg-red-50 text-red-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
+      {state === 'expired'
+        ? <><strong>A sua anuidade terminou em {day(u.plan_until)}.</strong> Os eventos abertos continuam até ao fim, incluindo as devoluções, mas não pode criar novos. Fale com a Etickets para renovar.</>
+        : <><strong>A sua anuidade termina em {day(u.plan_until)}.</strong> Depois dessa data não poderá criar eventos novos. Fale com a Etickets para renovar.</>}
+    </p>
+  );
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const path = usePathname();
   const [open, setOpen] = useState(false);
   // O perfil vem sempre do servidor, nunca de dados guardados no browser.
-  const { data: user, error, reload } = useApi<User>('/auth/me');
+  const { data: user, error, reload } = useApi<Me>('/auth/me');
 
   useEffect(() => {
     if (!session.token()) router.replace('/login');
@@ -85,7 +101,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <button onClick={() => setOpen(false)} aria-label="Fechar menu" className="p-2 lg:hidden"><X className="h-5 w-5" /></button>
           </div>
           <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
-            {menu.filter((m) => m.roles.includes(user.role)).map(({ href, title, icon: Icon }) => (
+            {menu.filter((m) => allowed(m, user)).map(({ href, title, icon: Icon }) => (
               <Link key={href} href={href} onClick={() => setOpen(false)} aria-current={isHere(href) ? 'page' : undefined}
                 className={`flex items-center gap-3 rounded-lg px-4 py-2.5 text-sm ${isHere(href) ? 'bg-blue-50 font-medium text-blue-700' : 'text-gray-700 hover:bg-gray-50'}`}>
                 <Icon className="h-5 w-5" />{title}
@@ -101,7 +117,8 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </aside>
         <main className="p-4 lg:ml-64 lg:p-8 print:m-0 print:p-0">
-          {current && !current.roles.includes(user.role) ? <ErrorBox>Não tem acesso a esta página.</ErrorBox> : children}
+          <PlanNotice user={user} />
+          {current && !allowed(current, user) ? <ErrorBox>Não tem acesso a esta página.</ErrorBox> : children}
         </main>
       </div>
     </UserContext.Provider>

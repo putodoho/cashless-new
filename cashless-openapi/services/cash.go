@@ -75,7 +75,7 @@ func (m Money) OpenCash(a Actor, key uuid.UUID, openingCents int64) (*models.Cas
 			s = prev[0]
 			return nil
 		}
-		e, err := lockEvent(tx, a.Terminal.EventID)
+		e, err := lockTeamEvent(tx, a)
 		if err != nil {
 			return err
 		}
@@ -132,7 +132,7 @@ func CashLines(db *gorm.DB, sessionID uuid.UUID) ([]CashLine, error) {
 }
 
 // CloseCash fecha a caixa com os valores contados. own limita ao operador e terminal que
-// a abriram; a Etickets (own nil) pode fechar qualquer uma, com motivo.
+// a abriram; quem gere (own nil) fecha-a no painel, com motivo.
 //
 // O valor esperado só é conhecido depois de o contado estar gravado. Repetir o mesmo
 // fecho devolve o mesmo resultado.

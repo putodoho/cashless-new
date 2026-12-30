@@ -2,8 +2,10 @@ const number = new Intl.NumberFormat('pt-PT', { minimumFractionDigits: 2, maximu
 /** Pontos base → "3,5%". */
 export const percent = (bp: number) => `${String(bp / 100).replace('.', ',')}%`;
 const dateTime = new Intl.DateTimeFormat('pt-PT', { dateStyle: 'short', timeStyle: 'short' });
+const dayOnly = new Intl.DateTimeFormat('pt-PT', { dateStyle: 'short' });
 
 export const money = (cents: number) => `${number.format(cents / 100)} MZN`;
+export const day = (iso: string) => dayOnly.format(new Date(iso));
 export const date = (iso: string | null | undefined) => (iso ? dateTime.format(new Date(iso)) : '—');
 
 /** "150" ou "150,50" → 15050. Trabalha sobre texto para não arredondar. */
@@ -22,6 +24,12 @@ export function toPercent(text: string) {
 
 /** 15050 → "150,50", para preencher campos. */
 export const fromCents = (cents: number) => `${Math.floor(cents / 100)},${String(cents % 100).padStart(2, '0')}`;
+
+/** Estado da anuidade: avisa 30 dias antes do fim. */
+export function planState(until: string, now: number) {
+  const left = Date.parse(until) - now;
+  return left < 0 ? 'expired' : left < 30 * 86400000 ? 'ending' : 'ok';
+}
 
 /** Data ISO → valor de um campo datetime-local, na hora desta máquina. */
 export function toLocalInput(iso: string) {

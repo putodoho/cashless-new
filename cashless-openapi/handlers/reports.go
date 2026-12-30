@@ -30,8 +30,8 @@ func (h *Handler) ListTransactions(c *gin.Context) {
 		respondError(c, err)
 		return
 	}
-	if !seesMoney(c) {
-		q = q.Where(onlySales)
+	if isOrganizer(c) { // o mesmo que seesMoney, evento a evento
+		q = q.Where("(e.self_managed OR " + onlySales + ")")
 	}
 	q = q.Session(&gorm.Session{})
 	limit, offset := page(c)
@@ -167,14 +167,20 @@ func (h *Handler) EventReport(c *gin.Context) {
 	if s.RefundDeadline != nil && time.Now().After(*s.RefundDeadline) {
 		s.ExpiredCents = s.WalletsCents
 	}
-	// Comissão, taxas de devolução e, passado o prazo, o saldo que ninguém levantou.
-	s.EticketsCents = s.CommissionCents + s.RefundFeesCents + s.ExpiredCents
+	// As taxas de devolução e, passado o prazo, o saldo que ninguém levantou ficam com quem
+	// fez as recargas.
+	s.EticketsCents = s.CommissionCents
+	if e.SelfManaged {
+		s.OrganizerCents += s.RefundFeesCents + s.ExpiredCents
+	} else {
+		s.EticketsCents += s.RefundFeesCents + s.ExpiredCents
+	}
 	var org models.Organizer
 	if err := h.DB.First(&org, "id = ?", e.OrganizerID).Error; err != nil {
 		respondError(c, err)
 		return
 	}
-	if !seesMoney(c) {
+	if !seesMoney(c, e) {
 		c.JSON(200, gin.H{"event": e, "organizer_name": org.Name, "summary": gin.H{"sales_cents": s.SalesCents, "reversed_sales_cents": s.ReversedSales,
 			"commission_cents": s.CommissionCents, "organizer_cents": s.OrganizerCents},
 			"by_bar": bars, "by_seller": sellers, "by_terminal": terminals, "by_product": products})

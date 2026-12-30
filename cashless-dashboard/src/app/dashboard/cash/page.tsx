@@ -2,6 +2,7 @@
 
 import { EventSelect, OrganizerSelect, useOwners } from '@/components/scope';
 import { Badge, Button, ErrorBox, Field, FormModal, LinkButton, Modal, PageHeader, Pager, Select, Table } from '@/components/ui';
+import { useUser } from '@/components/shell';
 import { api, useApi } from '@/lib/api';
 import { date, money, toCents } from '@/lib/format';
 import type { CashList, CashOperator, CashSession } from '@/lib/types';
@@ -86,6 +87,7 @@ export default function CashPage() {
 
 function Detail({ id, onClose, onSaved }: { id: string; onClose: () => void; onSaved: () => void }) {
   const { data: s, error, reload } = useApi<CashSession>(`/cash-sessions/${id}`);
+  const readOnly = useUser().role === 'organizer_viewer';
   const [action, setAction] = useState<'close' | 'review'>();
   const saved = () => { reload(); onSaved(); };
 
@@ -128,7 +130,7 @@ function Detail({ id, onClose, onSaved }: { id: string; onClose: () => void; onS
           {s.review_note && <p><strong>Observação de {s.reviewed_by_name}:</strong> {s.review_note}</p>}
           <div className="flex flex-wrap items-center justify-end gap-3">
             <Link href={`/dashboard/transactions?cash=${id}`} className="mr-auto font-medium text-blue-700 hover:underline">Ver movimentos</Link>
-            {s.closed_at
+            {readOnly ? null : s.closed_at
               ? <Button variant="secondary" onClick={() => setAction('review')}>{s.review_note ? 'Mudar observação' : 'Escrever observação'}</Button>
               : <Button variant="danger" onClick={() => setAction('close')}>Fechar esta caixa</Button>}
           </div>

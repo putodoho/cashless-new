@@ -7,12 +7,14 @@ import (
 	"strings"
 	"time"
 
+	"cashless-system/middleware"
 	"cashless-system/models"
 	"cashless-system/services"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ── Terminais ──
@@ -20,11 +22,35 @@ import (
 func (h *Handler) ListTerminals(c *gin.Context) {
 	rows := []models.Terminal{}
 	q := h.DB.Order("code")
-	if isOrganizer(c) {
-		q = own(c, q, "organizer_id").Where("type = ?", models.TerminalSales)
+	var err error
+	if u := middleware.User(c); u.OrganizerID != nil {
+		var o models.Organizer
+		err = h.DB.First(&o, "id = ?", *u.OrganizerID).Error
+		q = own(c, q, "organizer_id").Where("(type = ? OR (? AND "+ownRecharge+"))", models.TerminalSales, o.SelfManaged)
 	}
-	err := q.Find(&rows).Error
+	if err == nil {
+		err = q.Find(&rows).Error
+	}
 	send(c, 200, gin.H{"terminals": rows}, err)
+}
+
+// ownRecharge exclui os terminais de recarga que a Etickets usa num evento deste organizador.
+const ownRecharge = "(event_id IS NULL OR EXISTS (SELECT 1 FROM events e WHERE e.id = event_id AND e.self_managed))"
+
+// theirTerminal confirma que o organizador pode mexer no terminal, já limitado aos seus:
+// os de venda sempre; os de recarga só em gestão própria.
+func theirTerminal(tx *gorm.DB, c *gin.Context, t models.Terminal) error {
+	if !isOrganizer(c) || t.Type == models.TerminalSales {
+		return nil
+	}
+	o, err := lockOrganizer(tx, *middleware.User(c).OrganizerID)
+	if err == nil && !o.SelfManaged {
+		err = gorm.ErrRecordNotFound
+	}
+	if err == nil {
+		err = tx.Where(ownRecharge).First(&models.Terminal{}, "id = ?", t.ID).Error
+	}
+	return err
 }
 
 func (h *Handler) CreateTerminal(c *gin.Context) {
@@ -76,13 +102,15 @@ func placeOwner(tx *gorm.DB, bar, event *uuid.UUID) (*uuid.UUID, error) {
 
 // UpdateTerminal muda o terminal de sítio. A Etickets entrega-o a um organizador
 // (organizer_id, sem bar) ou põe-no logo num bar ou evento. Um organizador com livre passe
-// só muda de bar os terminais de venda que lhe foram entregues.
+// só muda de bar os terminais de venda que lhe foram entregues; em gestão própria, também
+// põe os de recarga nos seus eventos.
 func (h *Handler) UpdateTerminal(c *gin.Context) {
 	var in struct {
 		OrganizerID *uuid.UUID `json:"organizer_id"`
 		BarID       *uuid.UUID `json:"bar_id"`
 		EventID     *uuid.UUID `json:"event_id"`
 		RemoveBar   bool       `json:"remove_bar"`
+		RemoveEvent bool       `json:"remove_event"`
 		Active      *bool      `json:"active"`
 	}
 	if err := needPass(h.DB, c); err != nil {
@@ -92,8 +120,8 @@ func (h *Handler) UpdateTerminal(c *gin.Context) {
 	if !bind(c, &in) {
 		return
 	}
-	if isOrganizer(c) && (in.OrganizerID != nil || in.EventID != nil || in.Active != nil) {
-		respondError(c, bad(403, "forbidden", "só pode escolher o bar do terminal"))
+	if isOrganizer(c) && (in.OrganizerID != nil || in.Active != nil) {
+		respondError(c, bad(403, "forbidden", "só pode escolher onde o terminal trabalha"))
 		return
 	}
 	f := map[string]any{}
@@ -102,6 +130,9 @@ func (h *Handler) UpdateTerminal(c *gin.Context) {
 	}
 	if in.RemoveBar {
 		f["bar_id"] = nil
+	}
+	if in.RemoveEvent {
+		f["event_id"] = nil
 	}
 	set(f, "bar_id", in.BarID)
 	set(f, "event_id", in.EventID)
@@ -115,8 +146,20 @@ func (h *Handler) UpdateTerminal(c *gin.Context) {
 			return err
 		}
 		if isOrganizer(c) {
-			if t.Type != models.TerminalSales {
-				return gorm.ErrRecordNotFound
+			if err := theirTerminal(tx, c, t); err != nil {
+				return err
+			}
+			if t.Type == models.TerminalSales && (in.EventID != nil || in.RemoveEvent) {
+				return bad(403, "forbidden", "num terminal de vendas escolhe-se o bar")
+			}
+			if in.EventID != nil { // só eventos seus, com recargas suas
+				var e models.Event
+				if err := own(c, tx, "organizer_id").First(&e, "id = ?", *in.EventID).Error; err != nil {
+					return err
+				}
+				if err := needSelfManaged(c, e); err != nil {
+					return err
+				}
 			}
 			if in.BarID != nil { // só bares seus
 				if err := own(c, tx, "organizer_id").First(&models.Bar{}, "id = ?", *in.BarID).Error; err != nil {
@@ -145,8 +188,12 @@ func (h *Handler) UpdateTerminal(c *gin.Context) {
 }
 
 // NewActivationCode gera um código de uso único. A chave actual só é trocada
-// quando o código for usado.
+// quando o código for usado. Em gestão própria, o organizador activa os que recebeu.
 func (h *Handler) NewActivationCode(c *gin.Context) {
+	if err := needOwnPlan(h.DB, c); err != nil {
+		respondError(c, err)
+		return
+	}
 	id, ok := paramID(c, "id")
 	if !ok {
 		return
@@ -154,6 +201,13 @@ func (h *Handler) NewActivationCode(c *gin.Context) {
 	code := services.RandomFrom("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 10)
 	expires := time.Now().Add(time.Hour)
 	err := h.change(c, "terminal.activation_code", id.String, gin.H{}, func(tx *gorm.DB) error {
+		var t models.Terminal
+		if err := own(c, tx, "organizer_id").Clauses(clause.Locking{Strength: "UPDATE"}).First(&t, "id = ?", id).Error; err != nil {
+			return err
+		}
+		if err := theirTerminal(tx, c, t); err != nil {
+			return err
+		}
 		r := tx.Exec("UPDATE terminals SET activation_hash = ?, activation_expires_at = ? WHERE id = ? AND active",
 			services.SHA256(code), expires, id)
 		if r.Error == nil && r.RowsAffected == 0 {
@@ -369,10 +423,14 @@ func (h *Handler) terminalEvent(t models.Terminal) (*models.Event, error) {
 // checkOperator confirma que o utilizador pode trabalhar neste terminal.
 func (h *Handler) checkOperator(a services.Actor) error {
 	if a.Terminal.Type == models.TerminalRecharge {
-		if a.User.Role == models.RoleRecharge || a.User.Role == models.RoleSuper {
-			return nil
+		if a.User.Role != models.RoleRecharge && a.User.Role != models.RoleSuper {
+			return bad(403, "forbidden", "este terminal ("+a.Terminal.Code+") é de recargas; entre com um operador de recargas")
 		}
-		return bad(403, "forbidden", "este terminal ("+a.Terminal.Code+") é de recargas; entre com um operador de recargas")
+		e, err := h.terminalEvent(a.Terminal)
+		if err != nil {
+			return err
+		}
+		return services.RequireTeam(a.User, e)
 	}
 	if a.User.Role != models.RoleSeller {
 		return bad(403, "forbidden", "este terminal ("+a.Terminal.Code+") é de vendas; entre com um vendedor")

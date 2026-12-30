@@ -103,10 +103,15 @@ func New(db *gorm.DB, cfg *config.Config) (*gin.Engine, error) {
 	manage.POST("/events/:id/activate", h.ActivateEvent)
 	manage.PATCH("/terminals/:id", h.UpdateTerminal)
 
-	// Caixas dos operadores de recarga: administrador e supervisor da Etickets.
-	cash := auth.Group("/cash-sessions", middleware.Roles(models.RoleAdmin, models.RoleSuper))
-	cash.GET("", h.ListCash)
-	cash.GET("/:id", h.GetCash)
+	// Num organizador, estas três exigem gestão própria.
+	manage.POST("/events/:id/close", h.CloseEvent)
+	manage.PUT("/events/:id/payment-methods", h.SetEventMethods)
+	manage.POST("/terminals/:id/activation-code", h.NewActivationCode)
+
+	// Caixas dos operadores de recarga: Etickets e, em gestão própria, o organizador.
+	view.GET("/cash-sessions", h.CashAccess, h.ListCash)
+	view.GET("/cash-sessions/:id", h.CashAccess, h.GetCash)
+	cash := auth.Group("/cash-sessions", middleware.Roles(models.RoleAdmin, models.RoleSuper, models.RoleOrganizer), h.CashAccess)
 	cash.POST("/:id/close", h.CloseCash)
 	cash.POST("/:id/review", h.ReviewCash)
 
@@ -116,10 +121,7 @@ func New(db *gorm.DB, cfg *config.Config) (*gin.Engine, error) {
 	admin.POST("/organizers", h.CreateOrganizer)
 	admin.PUT("/organizers/:id/free-pass", h.SetPass)
 	admin.POST("/events/:id/return", h.ReturnEvent)
-	admin.POST("/events/:id/close", h.CloseEvent)
-	admin.PUT("/events/:id/payment-methods", h.SetEventMethods)
 	admin.POST("/terminals", h.CreateTerminal)
-	admin.POST("/terminals/:id/activation-code", h.NewActivationCode)
 	admin.GET("/cards", h.ListCards)
 	admin.POST("/cards", h.CreateCard)
 	admin.POST("/cards/import", h.ImportCards)

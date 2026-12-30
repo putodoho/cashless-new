@@ -8,18 +8,22 @@ import type { Organizer, Role, User } from '@/lib/types';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
 
+const moneyTeam = (role: string) => role === 'recharge_operator' || role === 'supervisor';
+
 export default function UsersPage() {
   const me = useUser();
   const admin = me.role === 'admin';
-  // O organizador só gere a sua equipa; os operadores e supervisores são da Etickets.
-  const roles = Object.entries(ROLES).filter(([k]) => admin || k === 'seller' || k === 'organizer_viewer');
-  const canEdit = (r: User) => admin || r.role === 'seller' || r.role === 'organizer_viewer';
+  // O organizador só gere a sua equipa. Operadores de recarga e supervisores, só em gestão própria.
+  const roles = Object.entries(ROLES).filter(([k]) => admin || k === 'seller' || k === 'organizer_viewer' || (me.self_managed && moneyTeam(k)));
+  const canEdit = (r: User) => admin || r.role !== 'organizer';
   const [filter, setFilter] = useState('');
   const load = useApi<{ users: User[] }>(`/users${filter && `?role=${filter}`}`);
   const orgs = useApi<{ organizers: Organizer[] }>(admin ? '/organizers' : null);
   const [form, setForm] = useState<User | 'new'>();
   const [role, setRole] = useState<Role>('seller');
   const u = form === 'new' ? undefined : form;
+  // Vendedores, operadores e supervisores tanto podem ser da Etickets como de um organizador.
+  const optional = role === 'seller' || moneyTeam(role);
   const pin = (u?.role ?? role) === 'supervisor';
 
   return (
@@ -49,12 +53,13 @@ export default function UsersPage() {
               <Select label="Perfil" value={role} onChange={(e) => setRole(e.target.value as Role)}>
                 {roles.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </Select>
-              {admin && (role === 'seller' || role === 'organizer' || role === 'organizer_viewer') && (
-                <Select key={role} label="Organizador" name="organizer_id" required={role !== 'seller'} defaultValue="">
-                  <option value="" disabled={role !== 'seller'}>{role === 'seller' ? 'Nenhum: vendedor da Etickets' : 'Escolha'}</option>
-                  {orgs.data?.organizers.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+              {admin && role !== 'admin' && (
+                <Select key={role} label="Organizador" name="organizer_id" required={!optional} defaultValue="">
+                  <option value="" disabled={!optional}>{optional ? 'Nenhum: é da Etickets' : 'Escolha'}</option>
+                  {orgs.data?.organizers.filter((o) => !moneyTeam(role) || o.self_managed).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
                 </Select>
               )}
+              {admin && moneyTeam(role) && <p className="text-sm text-gray-700">A lista só tem os organizadores em gestão própria. Nos outros eventos, as recargas são da equipa da Etickets.</p>}
               <Field label="Utilizador" name="username" required minLength={3} maxLength={50} autoComplete="off" />
             </>
           )}

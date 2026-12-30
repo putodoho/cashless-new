@@ -28,7 +28,7 @@ export default function BarPage() {
   const terminals = useApi<{ terminals: Terminal[] }>(manage ? '/terminals' : null);
   const mine = terminals.data?.terminals.filter((t) => t.bar_id === id);
   // Os livres aparecem primeiro; os que estão noutro bar dizem de onde saem.
-  const others = (terminals.data?.terminals ?? []).filter((t) => t.active && t.bar_id !== id).sort((a, b) => Number(!!a.bar_id) - Number(!!b.bar_id));
+  const others = (terminals.data?.terminals ?? []).filter((t) => t.active && t.type === 'sales' && t.bar_id !== id).sort((a, b) => Number(!!a.bar_id) - Number(!!b.bar_id));
   const barName = (x: string) => {
     const b = bars.data?.bars.find((y) => y.id === x);
     return [b?.name, owners.event(b?.event_id)?.name].filter(Boolean).join(', ');

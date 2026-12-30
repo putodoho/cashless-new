@@ -11,8 +11,9 @@ import (
 )
 
 // seesMoney diz quem vê recargas, devoluções, carteiras e dinheiro por método.
-// Esse dinheiro está com a Etickets: o organizador só vê as vendas.
-func seesMoney(c *gin.Context) bool { return !isOrganizer(c) }
+// Normalmente esse dinheiro está com a Etickets e o organizador só vê as vendas; em
+// gestão própria está com ele.
+func seesMoney(c *gin.Context, e models.Event) bool { return !isOrganizer(c) || e.SelfManaged }
 
 // onlySales limita uma lista de transacções às compras e aos seus cancelamentos.
 const onlySales = `(transactions.type = 'purchase' OR (transactions.type = 'reversal' AND EXISTS

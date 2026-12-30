@@ -15,6 +15,7 @@ func TestSalesReportAndMoneyPrivacy(t *testing.T) {
 	_, _, tok := user(t, "organizer", M{"organizer_id": w.org})
 	ok2(t, 201)(w.recharge(k, 100000))
 	ok2(t, 201)(w.buy(k.nfc(), 2, nil))
+	time.Sleep(20 * time.Millisecond) // o relógio do Windows pode vir atrasado em relação ao da base de dados
 	middle := time.Now()
 	time.Sleep(20 * time.Millisecond)
 	// O preço sobe a meio: vêem-se as duas linhas.

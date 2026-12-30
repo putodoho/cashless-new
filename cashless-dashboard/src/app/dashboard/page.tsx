@@ -30,6 +30,8 @@ export default function SummaryPage() {
   }, [live, reload]);
 
   const s = report.data?.summary;
+  // Em gestão própria o dinheiro está com o organizador, que paga a comissão se houver.
+  const own = !!report.data?.event.self_managed;
   const cancelled = s?.reversed_sales_cents ? `Já sem ${money(s.reversed_sales_cents)} cancelados` : undefined;
   return (
     <>
@@ -48,14 +50,14 @@ export default function SummaryPage() {
       {report.loading && <p role="status" className="text-gray-600">A carregar…</p>}
       {report.data && s && (
         <div className="space-y-8">
-          {mine ? (
+          {mine && !own ? (
             <div className="grid gap-4 sm:grid-cols-3">
               <Stat label="Vendas" value={s.sales_cents} note={cancelled} />
               <Stat label="Comissão da Etickets" value={s.commission_cents} />
               <Stat label="A receber" value={s.organizer_cents} />
             </div>
-          ) : <EticketsMoney s={s as Report['summary'] & MoneySummary} cancelled={cancelled} />}
-          <section className="rounded-xl border border-gray-200 bg-white p-5">
+          ) : <Money s={s as Report['summary'] & MoneySummary} own={own} mine={mine} cancelled={cancelled} />}
+          {!own && <section className="rounded-xl border border-gray-200 bg-white p-5">
             <h2 className="mb-3 text-lg font-semibold">Acerto com {mine ? 'a Etickets' : 'o organizador'}</h2>
             <dl className="max-w-md space-y-2 text-sm">
               <Line label="Vendas, sem cancelamentos" value={money(s.sales_cents)} />
@@ -65,7 +67,7 @@ export default function SummaryPage() {
             {report.data.event.status === 'closed'
               ? <Link href={`/dashboard/settlement/${report.data.event.id}`} className="mt-3 inline-block text-sm font-medium text-blue-700 hover:underline">Abrir acerto final para assinar</Link>
               : <p className="mt-3 text-xs text-gray-600">Valor provisório: só é definitivo depois do fecho do evento.</p>}
-          </section>
+          </section>}
           <div className="grid gap-8 xl:grid-cols-2">
             <Ranking title="Vendas por bar" unit={['venda', 'vendas']} rows={report.data.by_bar} />
             <Ranking title="Produtos mais vendidos" unit={['unidade', 'unidades']} rows={report.data.by_product} />
@@ -87,7 +89,8 @@ export default function SummaryPage() {
   );
 }
 
-function EticketsMoney({ s, cancelled }: { s: Report['summary'] & MoneySummary; cancelled?: string }) {
+/** Todo o dinheiro do evento, para quem faz as recargas. */
+function Money({ s, own, mine, cancelled }: { s: Report['summary'] & MoneySummary; own: boolean; mine: boolean; cancelled?: string }) {
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -103,12 +106,13 @@ function EticketsMoney({ s, cancelled }: { s: Report['summary'] & MoneySummary; 
         <ErrorBox>As contas não batem certo: diferença de {money(s.difference_cents)}, {s.wallets_with_difference} carteiras afectadas. Investigue antes de fechar o evento.</ErrorBox>
       )}
       <section className="rounded-xl border border-gray-200 bg-white p-5">
-        <h2 className="mb-3 text-lg font-semibold">Fica para a Etickets</h2>
+        <h2 className="mb-3 text-lg font-semibold">{!own ? 'Fica para a Etickets' : mine ? 'Fica para si' : 'Fica para o organizador (gestão própria)'}</h2>
         <dl className="max-w-md space-y-2 text-sm">
-          <Line label="Comissão" value={money(s.commission_cents)} />
+          {own ? <Line label="Vendas, sem cancelamentos" value={money(s.sales_cents)} /> : <Line label="Comissão" value={money(s.commission_cents)} />}
           <Line label="Taxas de devolução" value={money(s.refund_fees_cents)} />
           <Line label="Saldo não levantado" value={money(s.expired_cents)} />
-          <div className="border-t border-gray-200 pt-2 text-base font-bold"><Line label="Total" value={money(s.etickets_cents)} /></div>
+          {own && s.commission_cents > 0 && <Line label="Comissão a pagar à Etickets" value={`− ${money(s.commission_cents)}`} />}
+          <div className="border-t border-gray-200 pt-2 text-base font-bold"><Line label="Total" value={money(own ? s.organizer_cents : s.etickets_cents)} /></div>
         </dl>
         {!s.expired_cents && s.wallets_cents > 0 && <p className="mt-3 text-xs text-gray-600">O saldo ainda nos cartões só entra aqui depois do prazo de devolução.</p>}
       </section>

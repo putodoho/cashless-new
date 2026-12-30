@@ -34,14 +34,17 @@ type Organizer struct {
 	Active    bool      `json:"active"`
 	CreatedAt time.Time `json:"created_at"`
 	// Livre passe e condições com que nascem os eventos abertos por ele.
-	FreePass          bool                     `json:"free_pass"`
-	CommissionBP      int64                    `json:"commission_bp" gorm:"column:commission_bp"`
-	RefundWindowHours int                      `json:"refund_window_hours" gorm:"default:12"`
-	FeeDuringType     string                   `json:"fee_during_type" gorm:"default:percent"`
-	FeeDuringValue    int64                    `json:"fee_during_value"`
-	FeeAfterType      string                   `json:"fee_after_type" gorm:"default:percent"`
-	FeeAfterValue     int64                    `json:"fee_after_value"`
-	PaymentMethods    []OrganizerPaymentMethod `json:"payment_methods"`
+	FreePass          bool   `json:"free_pass"`
+	CommissionBP      int64  `json:"commission_bp" gorm:"column:commission_bp"`
+	RefundWindowHours int    `json:"refund_window_hours" gorm:"default:12"`
+	FeeDuringType     string `json:"fee_during_type" gorm:"default:percent"`
+	FeeDuringValue    int64  `json:"fee_during_value"`
+	FeeAfterType      string `json:"fee_after_type" gorm:"default:percent"`
+	FeeAfterValue     int64  `json:"fee_after_value"`
+	// Gestão própria: recargas, devoluções e caixas são dele, enquanto a anuidade durar.
+	SelfManaged    bool                     `json:"self_managed"`
+	PlanUntil      *time.Time               `json:"plan_until"`
+	PaymentMethods []OrganizerPaymentMethod `json:"payment_methods"`
 }
 
 type OrganizerPaymentMethod struct {
@@ -86,6 +89,7 @@ type Event struct {
 	CancelApprovalMinutes int        `json:"cancel_approval_minutes"`
 	CommissionBP          int64      `json:"commission_bp" gorm:"column:commission_bp"`
 	ReviewNote            string     `json:"review_note"`
+	SelfManaged           bool       `json:"self_managed"` // plano com que o evento abriu
 	CreatedAt             time.Time  `json:"created_at"`
 }
 

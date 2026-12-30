@@ -115,9 +115,15 @@ func (h *Handler) ListUsers(c *gin.Context) {
 	send(c, 200, gin.H{"users": users}, err)
 }
 
-// managedByOrganizer diz que perfis um organizador pode criar e alterar.
+// moneyTeam são os perfis que mexem em dinheiro: num organizador, só com gestão própria.
+func moneyTeam(role string) bool {
+	return role == models.RoleRecharge || role == models.RoleSuper
+}
+
+// managedByOrganizer diz que perfis um organizador pode alterar. Os da sua equipa de recargas
+// continua a poder desactivar mesmo depois de acabar a gestão própria.
 func managedByOrganizer(role string) bool {
-	return role == models.RoleSeller || role == models.RoleViewer
+	return role == models.RoleSeller || role == models.RoleViewer || moneyTeam(role)
 }
 
 func (h *Handler) CreateUser(c *gin.Context) {
@@ -133,15 +139,15 @@ func (h *Handler) CreateUser(c *gin.Context) {
 		return
 	}
 	if org := middleware.User(c).OrganizerID; org != nil {
-		if !managedByOrganizer(in.Role) || in.PIN != "" {
-			respondError(c, bad(403, "forbidden", "só pode criar vendedores e utilizadores de consulta"))
+		if !managedByOrganizer(in.Role) || (in.PIN != "" && in.Role != models.RoleSuper) {
+			respondError(c, bad(403, "forbidden", "não pode criar utilizadores com este perfil"))
 			return
 		}
 		in.OrganizerID = org
 	}
 	needs := in.Role == models.RoleOrganizer || in.Role == models.RoleViewer
-	if in.Role != models.RoleSeller && needs != (in.OrganizerID != nil) {
-		respondError(c, bad(400, "organizer_required", "organizer_id é obrigatório para organizadores e não se aplica aos perfis da Etickets"))
+	if (needs && in.OrganizerID == nil) || (in.Role == models.RoleAdmin && in.OrganizerID != nil) {
+		respondError(c, bad(400, "organizer_required", "organizer_id é obrigatório para organizadores e não se aplica a administradores"))
 		return
 	}
 	hash, err := hashPassword(in.Password)
@@ -160,7 +166,14 @@ func (h *Handler) CreateUser(c *gin.Context) {
 		u.PinHash = &pin
 	}
 	err = h.change(c, "user.created", func() string { return u.ID.String() },
-		gin.H{"username": u.Username, "role": u.Role}, func(tx *gorm.DB) error { return tx.Create(&u).Error })
+		gin.H{"username": u.Username, "role": u.Role}, func(tx *gorm.DB) error {
+			if moneyTeam(u.Role) && u.OrganizerID != nil {
+				if err := needPlan(tx, *u.OrganizerID); err != nil {
+					return err
+				}
+			}
+			return tx.Create(&u).Error
+		})
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		err = bad(409, "username_taken", "esse nome de utilizador já existe; escolha outro")
 	}
@@ -215,8 +228,8 @@ func (h *Handler) UpdateUser(c *gin.Context) {
 		if err := own(c, tx, "organizer_id").First(&u, "id = ?", id).Error; err != nil {
 			return err
 		}
-		if isOrganizer(c) && (!managedByOrganizer(u.Role) || in.PIN != nil) {
-			return bad(403, "forbidden", "só pode alterar vendedores e utilizadores de consulta")
+		if isOrganizer(c) && (!managedByOrganizer(u.Role) || (in.PIN != nil && u.Role != models.RoleSuper)) {
+			return bad(403, "forbidden", "não pode alterar este utilizador")
 		}
 		if err := tx.Model(&models.User{}).Where("id = ?", id).Updates(f).Error; err != nil {
 			return err
